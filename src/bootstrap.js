@@ -194,6 +194,161 @@ async function chooseFiles(win, title, pattern, multiple=false) {
 }
 
 
+// Portable Python is downloaded only after an explicit click. Keep the final
+// install path stable: pip's Windows launchers embed the absolute interpreter.
+const runtimeBuild = {
+    url: "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+    size: 22404750,
+    digest: "51ce1061f62891598a63d3adefd55d4e6381ac82f2d2dbc7fe352511789831da"
+};
+
+async function findPython(managed) {
+    if (!managed) return "";
+    try {
+        const folder = await IOUtils.readUTF8(PathUtils.join(managed,"active-312.txt"),{maxBytes:100});
+        if (/^runtime-312-[a-f0-9-]{36}$/.test(folder)) {
+            const exe = PathUtils.join(managed,folder,"python","python.exe");
+            if (await exists(exe)) return exe;
+        }
+    } catch { /* First installation or no active runtime. */ }
+    const env = PathUtils.join(managed,"python312");
+    const exe = PathUtils.join(env,"Scripts","python.exe");
+    return await exists(PathUtils.join(env,"paperlingo.ready")) &&
+        await exists(PathUtils.join(env,"pyvenv.cfg")) && await exists(exe) ? exe : "";
+}
+
+function stillInstalling(state) {
+    if (state.cancelled) throw Error("已取消配置。");
+}
+
+async function downloadRuntime(win,state,report) {
+    for (let attempt=1;attempt<=3;attempt++) {
+        stillInstalling(state);
+        const label = "1/4  下载独立 Python" + (attempt>1 ? " · 重试 "+(attempt-1)+"/2" : "");
+        report(label);
+        const request = state.request = new XMLHttpRequest({mozAnon:true});
+        let data;
+        try {
+            data = await new Promise((resolve,reject) => {
+                const fail = () => reject(Error("无法从 GitHub 下载 Python。请检查网络后重试。"));
+                request.open("GET",runtimeBuild.url,true);
+                request.responseType="arraybuffer";
+                request.timeout=240000;
+                request.onprogress = e => {
+                    if (e.loaded>runtimeBuild.size) request.abort();
+                    else report(label+" · "+(e.loaded/1e6).toFixed(1)+" / 22.4 MB",e.loaded/runtimeBuild.size*24);
+                };
+                request.onload = () => request.status===200 && request.responseURL.startsWith("https://")
+                    ? resolve(request.response) : fail();
+                request.onerror = request.ontimeout = request.onabort = fail;
+                request.send();
+            });
+        } catch (err) {
+            if (attempt===3 || state.cancelled) throw err;
+            await Zotero.Promise.delay(attempt*1000);
+            continue;
+        } finally { state.request=null; }
+        stillInstalling(state);
+        const bytes = new Uint8Array(await win.crypto.subtle.digest("SHA-256",data));
+        const digest = Array.from(bytes,n=>n.toString(16).padStart(2,"0")).join("");
+        if (data.byteLength!==runtimeBuild.size || digest!==runtimeBuild.digest)
+            throw Error("Python 安装包校验失败，已停止解压。请检查网络后重试。");
+        return new Uint8Array(data);
+    }
+}
+
+async function setupStep(state,dir,exe,args,message,onLine) {
+    stillInstalling(state);
+    const proc = state.proc = await Subprocess.call({
+        command:exe, arguments:args, workdir:dir, stderr:"pipe", environmentAppend:true,
+        environment:{PIP_CONFIG_FILE:"nul", PYTHONHOME:null, PYTHONPATH:null,
+            OPENAI_API_KEY:null, CODEX_API_KEY:null, TEMP:dir, TMP:dir}
+    });
+    async function drain(pipe,output) {
+        let buffer="";
+        try {
+            while (true) {
+                const chunk=await pipe.readString();
+                if (!chunk) break;
+                if (!output) continue;
+                const lines=(buffer+chunk).split(/\r?\n/);
+                buffer=lines.pop().slice(-2048);
+                for (const line of lines) output(line);
+            }
+        } catch { /* Cancelling can close streams. */ }
+    }
+    const drains=Promise.all([drain(proc.stdout,onLine),drain(proc.stderr)]);
+    try {
+        if (state.cancelled) proc.kill(0);
+        await proc.stdin.close();
+        const {exitCode}=await proc.wait();
+        await drains;
+        stillInstalling(state);
+        if (exitCode) throw Error(message+"（退出码 "+exitCode+"）");
+    } finally {
+        await proc.wait();
+        state.proc=null;
+    }
+}
+
+async function preparePython(win,state,managed,report) {
+    report("正在检查本机安装条件…");
+    if (!managed) throw Error("找不到 Windows 本地应用目录，请在运行环境中手动选择解释器。");
+    const tar = PathUtils.join(Services.env.get("SystemRoot"),"System32","tar.exe");
+    if (!await exists(tar)) throw Error("找不到 Windows 自带的 tar.exe。请更新 Windows 或手动配置环境。");
+    const lock = await packaged(base+"windows-312.lock");
+    const total = lock.split("\n").filter(line=>line.startsWith("https://")).length;
+    if (!total) throw Error("无法读取排版依赖列表，请重新安装插件。");
+    const data = await downloadRuntime(win,state,report);
+    stillInstalling(state);
+    await IOUtils.makeDirectory(managed,{createAncestors:true});
+    const folder = "runtime-312-"+win.crypto.randomUUID();
+    const dir = PathUtils.join(managed,folder);
+    await IOUtils.makeDirectory(dir,{ignoreExisting:false});
+    let ready=false;
+    try {
+        report("2/4  校验通过，正在解压 Python…",25);
+        const archive=PathUtils.join(dir,"python.tar.gz");
+        await IOUtils.write(archive,data);
+        await setupStep(state,dir,tar,["-xzf","python.tar.gz"],"解压失败，请检查磁盘空间和目录权限。");
+        await IOUtils.remove(archive);
+        const python = PathUtils.join(dir,"python","python.exe");
+        if (!await exists(python)) throw Error("解压后找不到 Python。");
+        const run = (args,msg,line) => setupStep(state,dir,python,["-I","-u","-X","utf8",...args],msg,line);
+        const pip = ["-m","pip","--isolated","--disable-pip-version-check","--no-input"];
+        await IOUtils.writeUTF8(PathUtils.join(dir,"windows-312.lock"),lock);
+        let count=0;
+        report("3/4  正在从 PyPI 获取排版组件…",30);
+        await run([...pip,"install","--no-index","--only-binary=:all:","--require-hashes","--no-deps",
+            "--no-compile","--timeout","45","--retries","5","--progress-bar","off","-r","windows-312.lock"],
+            "排版组件安装失败，请检查 PyPI 网络连接和剩余空间后重试。",line=>{
+                if (/^\s*(Collecting|Processing) /.test(line) && count<total) {
+                    count++;
+                    report("3/4  正在获取排版组件 · "+count+" / "+total,30+42*count/total);
+                }
+                if (line.startsWith("Installing collected packages")) report("3/4  正在安装排版组件…",75);
+            });
+        report("4/4  正在检查依赖和 PDF 排版引擎…",85);
+        await run([...pip,"check"],"依赖检查失败，请重新配置。");
+        await run(["-c","import sys, pymupdf, httpx, joblib; assert sys.version_info[:3] == (3,12,16); from babeldoc.format.pdf.high_level import async_translate"],
+            "无法加载排版引擎，请检查 Windows x64 运行库。");
+        report("4/4  正在下载并校验字体和版面分析资源，首次可能需要几分钟…",92);
+        await run(["-c","from babeldoc.main import cli; cli()","--warmup"],"排版资源准备失败，请检查网络并重试。");
+        stillInstalling(state);
+        state.committing=true;
+        await IOUtils.writeUTF8(PathUtils.join(managed,"active-312.txt"),folder,
+            {tmpPath:PathUtils.join(dir,"active.tmp")});
+        ready=true;
+        return python;
+    } finally {
+        if (!ready) {
+            try { await IOUtils.remove(dir,{recursive:true}); }
+            catch { Zotero.debug("PaperLingo: incomplete runtime could not be removed"); }
+        }
+    }
+}
+
+
 async function showPanel(win) {
     if (current) {
         current.panel.focus();
@@ -216,13 +371,7 @@ async function showPanel(win) {
     }
     const appData = Services.env.get("LOCALAPPDATA");
     const managed = validPath(appData) ? PathUtils.join(appData,"PaperLingo") : "";
-    let autoPython = "";
-    if (managed) {
-        const env = PathUtils.join(managed,"python312");
-        const exe = PathUtils.join(env,"Scripts","python.exe");
-        if (await exists(PathUtils.join(env,"paperlingo.ready")) &&
-            await exists(PathUtils.join(env,"pyvenv.cfg")) && await exists(exe)) autoPython = exe;
-    }
+    const autoPython = await findPython(managed);
     if (current) return;
     const doc = win.document;
     const host = doc.createElementNS(NS,"div");
@@ -264,6 +413,7 @@ async function showPanel(win) {
     function dispose() {
         saveTerms();
         state.cancelled = true;
+        state.request?.abort();
         state.proc?.kill(0);
         win.removeEventListener("unload",dispose);
         if (panel.open) panel.close();
@@ -285,10 +435,12 @@ async function showPanel(win) {
     }
     for (const key of ["python","server"]) {
         const field = el(key);
-        field.value = getPref(key) || (key==="python" ? autoPython : "");
+        field.value = getPref(key);
+        if (key==="python" && !await exists(field.value)) field.value=autoPython;
         field.onchange = () => {
             field.value = normalizePath(field.value);
             Services.prefs.setStringPref(setting(key),field.value);
+            if (key==="python") {syncSetup(); syncEngine();}
         };
         el("pick-"+key).onclick = async () => {
             try {
@@ -302,6 +454,12 @@ async function showPanel(win) {
             } catch (e) { status(e.message,true); }
         };
     }
+    function syncSetup() {
+        const configured = !!el("python").value;
+        el("runtimeIntro").hidden = configured;
+        el("switchRuntime").hidden = !configured;
+        el("quick").open = configured && !models.length && engine.value!=="codex";
+    }
     el("scope").onchange = () => {
         el("pages").hidden = el("scope").value !== "range";
         el("go").textContent = el("scope").value === "1" ? "试译首页" : "开始翻译";
@@ -314,13 +472,14 @@ async function showPanel(win) {
         const model = selected();
         const cloud = engine.value==="codex";
         const empty = !model && !cloud;
-        el("installModel").disabled = state.busy || adding;
-        el("go").disabled = empty || adding;
-        el("test").disabled = empty || adding;
+        el("setupPython").disabled = el("switchRuntime").disabled = state.busy || adding;
+        el("installModel").disabled = state.busy || adding || !el("python").value;
+        el("go").disabled = empty || adding || !el("python").value;
+        el("test").disabled = el("go").disabled;
         el("test").hidden = state.busy || !el("open").hidden;
         el("codexhint").hidden = !cloud;
         el("localhint").hidden = !model;
-        el("noModels").hidden = !empty;
+        el("noModels").hidden = !empty || !el("python").value;
         el("editModel").hidden = !model;
         el("test").textContent = cloud ? "检查登录" : "测试模型";
         el("modelCount").textContent = models.length + " 个";
@@ -422,7 +581,39 @@ async function showPanel(win) {
     const installDir = el("installDir");
     installDir.value = getPref("installRoot") || (managed ? PathUtils.join(managed,"local") : "");
     installDir.title = installDir.value;
-    el("quick").open = !models.length && engine.value!=="codex";
+    syncSetup();
+    el("setupPython").onclick = el("switchRuntime").onclick = async () => {
+        if (state.busy || adding) return;
+        const before = el("python").value;
+        if (before && !Services.prompt.confirm(win,"配置独立运行环境？",
+            "将下载新的 Python 和排版组件，成功后切换解释器。原环境和模型会保留。")) return;
+        state.cancelled=false;
+        state.configuring=true;
+        try {
+            mode(true);
+            const python = await preparePython(win,state,managed,(label,value)=>{
+                if (state.cancelled) return;
+                if (Number.isFinite(value)) el("bar").value=value;
+                else el("bar").removeAttribute("value");
+                status(label);
+            });
+            if (current!==state || state.cancelled) return;
+            el("python").value=python;
+            el("python").onchange();
+            el("environment").open=false;
+            status("独立运行环境已就绪。"+(engine.value==="codex" ? "请检查 Codex 登录。" :
+                models.length ? "可直接试译首页。" : "接下来请选择模型，点击「下载并安装」。"));
+        } catch(e) {
+            if (!state.cancelled) status(e.message+" 原有设置未更改。",true);
+        } finally {
+            if (current===state) {
+                if (state.cancelled) status("已取消配置，原有设置未更改。");
+                state.committing=false;
+                state.configuring=false;
+                mode(false);
+            }
+        }
+    };
     el("pickDir").onclick = async () => {
         try {
             const {FilePicker} = ChromeUtils.importESModule("chrome://zotero/content/modules/filePicker.mjs");
@@ -446,7 +637,7 @@ async function showPanel(win) {
         const python = normalizePath(el("python").value);
         if (!validPath(python) || !/\\python\.exe$/i.test(python)) {
             el("environment").open=true;
-            status("请先双击源码包中的 Install-Windows.cmd，完成后重新打开面板。已有环境可直接选择 python.exe。",true);
+            status("请先点击「一键配置运行环境」，或手动选择已有的 python.exe。",true);
             return;
         }
         const root = installDir.value;
@@ -529,13 +720,13 @@ async function showPanel(win) {
 
     function mode(busy, completed=false) {
         state.busy = busy;
-        el("heading").textContent = state.installing ? "正在安装本地模型" : completed ? "翻译完成，译文已保存" : "PaperLingo 论文翻译";
+        el("heading").textContent = state.configuring ? "正在配置独立运行环境" : state.installing ? "正在安装本地模型" : completed ? "翻译完成，译文已保存" : "PaperLingo 论文翻译";
         el("summary").hidden = !completed;
         el("meter").hidden = !busy;
         el("open").hidden = !completed;
         for (let id of ["setup","go","test"]) el(id).hidden = busy || completed;
         syncEngine();
-        el("stop").textContent = busy ? (state.installing ? "取消安装" : "取消任务") : "关闭";
+        el("stop").textContent = busy ? (state.configuring ? "取消配置" : state.installing ? "取消安装" : "取消任务") : "关闭";
         el("stop").disabled = false;
         if (panel.open) panel.close();
         panel.classList.toggle("compact",busy || completed);
@@ -544,8 +735,9 @@ async function showPanel(win) {
     }
     function stop() {
         if (!state.busy) return dispose();
-        if (el("stop").disabled) return;
+        if (el("stop").disabled || state.committing) return;
         state.cancelled = true;
+        state.request?.abort();
         state.proc?.kill(0);
         status("正在取消…");
     }

@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "PaperLingo · 论文翻译",
-  "version": "2.5.0",
-  "description": "一键安装本地翻译模型，也可导入 GGUF 或使用 Codex，生成双语或单语 PDF，并显示耗时和处理统计。",
+  "version": "2.6.0",
+  "description": "一键配置独立 Python 环境和本地翻译模型，也可导入 GGUF 或使用 Codex，生成双语或单语 PDF，并显示耗时和处理统计。",
   "author": "PaperLingo",
   "icons": {
     "48": "book.svg",

@@ -63,8 +63,12 @@ dialog.compact{z-index:2147483646}
 #quick>summary{font-size:14px;font-weight:600}
 #quick small{white-space:normal;margin:6px 0 10px;overflow-wrap:anywhere}
 #quick .pathRow select{flex:1}
-#installModel{color:white;background:#106c63;border-color:#106c63}
-#installModel:hover{background:#07534d}
+#runtimeIntro{margin:0 0 10px}
+#runtimeIntro small{white-space:normal;margin:6px 0 10px}
+#setupPython{width:100%}
+#switchRuntime{font-size:13px;color:var(--accent);margin:4px 0 10px}
+#setupPython,#installModel{color:white;background:#106c63;border-color:#106c63}
+#setupPython:hover,#installModel:hover{background:#07534d}
 #installModel:disabled{opacity:.55}
 #quick .check{display:flex;align-items:center;gap:7px;font-size:12px;margin-bottom:10px}
 .check input{width:15px;height:15px;margin:0}
@@ -102,6 +106,11 @@ dialog.compact{z-index:2147483646}
 <label>翻译范围<select id="scope"><option value="1">仅首页 · 试译</option><option value="">整篇论文</option><option value="range">指定页码</option></select></label>
 </div>
 <input id="pages" hidden="hidden" placeholder="PDF 页码，例如 3 或 2-6" aria-label="指定页码"/>
+<section class="hint" id="runtimeIntro" hidden="hidden">
+<strong>首次使用 · 准备翻译环境</strong>
+<small>自动下载独立的 Python 3.12、排版组件和字体。首次需要联网，可能需要几分钟。不会更改系统 Python。</small>
+<button id="setupPython">一键配置运行环境</button>
+</section>
 <details id="quick">
 <summary>一键安装本地模型</summary>
 <div class="pathRow">
@@ -133,6 +142,7 @@ dialog.compact{z-index:2147483646}
 </div>
 <details id="environment"><summary>运行环境</summary>
 <label for="python">Python 解释器</label><div class="pathRow"><input id="python" placeholder="选择已安装 BabelDOC 的 python.exe" spellcheck="false"/><button id="pick-python">浏览</button></div>
+<button id="switchRuntime" hidden="hidden">重新配置独立运行环境</button>
 <label for="server">本地推理程序</label><div class="pathRow"><input id="server" placeholder="选择 llama-server.exe" spellcheck="false"/><button id="pick-server">浏览</button></div>
 <small>仅选择可信的本机程序。Codex 模式只需要 Python 和已登录的 Codex。路径修改后自动保存。</small>
 </details>

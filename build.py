@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Build the Zotero extension and a matching, allow-listed source archive."""
 from hashlib import sha256
+import argparse
 import json
+import re
 from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
@@ -11,13 +13,13 @@ SRC = ROOT / "src"
 DIST = ROOT / "dist"
 VERSION = json.loads((SRC / "manifest.json").read_text(encoding="utf-8"))["version"]
 NAME = "PaperLingo-" + VERSION
-RUNTIME = ("manifest.json", "bootstrap.js", "worker.py", "panel.xhtml", "book.svg", "provision.py")
+RUNTIME = ("manifest.json", "bootstrap.js", "worker.py", "panel.xhtml", "book.svg", "provision.py", "windows-312.lock")
 NOTICES = ("LICENSE", "THIRD_PARTY.md")
 SOURCES = (
     *("src/" + s for s in RUNTIME), *NOTICES,
     "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "docs/guide.md",
     "Install-Windows.cmd", "tests/test_provision.py", "requirements.txt", "constraints.txt", "build.py", "setup_env.py", ".gitignore", ".gitattributes",
-    ".github/workflows/check.yml", "tests/test_models.py", "tests/test_registry.js",
+    ".github/workflows/check.yml", "tests/test_models.py", "tests/test_registry.js", "tests/test_runtime.js",
     "tests/test_summary.py", "tests/test_terms.py", "tests/test_release.py",
 )
 
@@ -60,5 +62,33 @@ def build():
     )
 
 
+def generate_lock(report):
+    """Pin the wheel URLs and digests from a clean Windows pip resolution."""
+    data = json.loads(report.read_bytes())
+    env = data["environment"]
+    if (env["sys_platform"], env["python_version"], env["platform_machine"].lower()) != ("win32","3.12","amd64"):
+        raise ValueError("Generate the report with Windows x64 CPython 3.12")
+    rows = []
+    for item in data["install"]:
+        info = item["download_info"]
+        url = info["url"]
+        digest = info["archive_info"]["hashes"]["sha256"]
+        if not (re.fullmatch(r"https://files\.pythonhosted\.org/packages/[\w./%+-]+\.whl", url)
+                and re.fullmatch(r"[0-9a-f]{64}", digest)):
+            raise ValueError("Unexpected wheel source or digest")
+        rows.append(url + " --hash=sha256:" + digest)
+    if not rows or len(set(rows)) != len(rows):
+        raise ValueError("Incomplete pip report")
+    rows.sort(key=lambda row: row.split("/")[-1].lower())
+    (SRC / "windows-312.lock").write_text(
+        "# Windows x64 / CPython 3.12. Generated from the pip report for requirements.txt.\n"
+        + "\n".join(rows) + "\n", encoding="ascii", newline="\n")
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--lock", type=Path, help="Regenerate the Windows lock from a pip report")
+    args = parser.parse_args()
+    if args.lock:
+        generate_lock(args.lock)
     build()

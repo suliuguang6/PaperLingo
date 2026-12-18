@@ -17,6 +17,18 @@ with ZipFile(xpi) as plugin, ZipFile(src) as code:
     assert sorted(code.namelist()) == sorted("PaperLingo/" + s for s in SOURCES)
     for p in plugin.namelist():
         assert plugin.read(p) == code.read("PaperLingo/" + ("" if p in NOTICES else "src/") + p)
+    deps = {}
+    for line in plugin.read("windows-312.lock").decode("ascii").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        match = re.fullmatch(r"https://files\.pythonhosted\.org/packages/[\w/]+/([^-]+)-([^-]+)-[\w.+-]+\.whl --hash=sha256:[0-9a-f]{64}",line)
+        assert match, line
+        name = match[1].lower().replace("_","-").replace(".","-")
+        assert name not in deps
+        deps[name] = match[2]
+    for f in ("requirements.txt","constraints.txt"):
+        for name,version in re.findall(r"^([\w.-]+)==([\w.]+)",code.read("PaperLingo/"+f).decode(),re.M):
+            assert deps.get(name.lower().replace("_","-").replace(".","-")) == version, name
     launcher = code.read("PaperLingo/Install-Windows.cmd")
     assert b"setup_env.py --quick" in launcher and b"\r\n" in launcher
     assert b"provision.py" in plugin.read("bootstrap.js")

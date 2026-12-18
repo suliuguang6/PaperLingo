@@ -21,6 +21,13 @@ jobs:
         run: python setup_env.py --skip-warmup
       - run: node --check src/bootstrap.js
       - run: node tests/test_registry.js
+      - run: node tests/test_runtime.js
+      - name: Check the XPI dependency lock against a clean environment
+        run: |
+          python -m venv .ci-standalone
+          .\.ci-standalone\Scripts\python.exe -I -m pip --isolated install --no-index --only-binary=:all: --require-hashes --no-deps --no-compile -r src/windows-312.lock
+          .\.ci-standalone\Scripts\python.exe -I -m pip check
+          .\.ci-standalone\Scripts\python.exe -I -c "import pymupdf, httpx, joblib; from babeldoc.format.pdf.high_level import async_translate"
       - run: .\.venv\Scripts\python.exe tests/test_models.py
       - run: .\.venv\Scripts\python.exe tests/test_terms.py
       - run: .\.venv\Scripts\python.exe tests/test_summary.py

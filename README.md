@@ -4,25 +4,27 @@
 
 在 Zotero 中右键点一篇论文，生成左右对照、双语交替页或仅译文 PDF。支持英译中、中译英、全局术语表和翻译耗时统计，原始 PDF 保留。
 
-**Windows x64 · Zotero 10.x · Python 3.12（64 位） · [AGPL-3.0-only](LICENSE)**
+**Windows x64 · Zotero 10.x · 无需预装 Python · [AGPL-3.0-only](LICENSE)**
 
-[首次安装 · Windows 快速安装包](https://github.com/suliuguang6/PaperLingo/releases/download/v2.5.0/PaperLingo-2.5.0-Windows.zip)　|　[已有环境 · 仅更新插件](https://github.com/suliuguang6/PaperLingo/releases/download/v2.5.0/PaperLingo-2.5.0.xpi)　|　[使用指南](docs/guide.md)　|　[故障排查](docs/guide.md#故障排查)
+[**下载 PaperLingo 2.6.0（XPI）**](https://github.com/suliuguang6/PaperLingo/releases/download/v2.6.0/PaperLingo-2.6.0.xpi)　|　[使用指南](docs/guide.md)　|　[故障排查](docs/guide.md#故障排查)　|　[版本说明](https://github.com/suliuguang6/PaperLingo/releases/tag/v2.6.0)
 
 ## 第一次安装
 
-准备好 [Zotero](https://www.zotero.org/download/) 和 [Python 3.12（Windows 64 位）](https://www.python.org/downloads/release/python-31210/)。如果还没安装 Python，在下载页的 **Files** 中选择 **Windows installer (64-bit)**。已有 64 位 Python 3.12 的用户可以直接开始。
+只需下载上面的 **XPI 文件**，无需解压。首次配置需要联网，推荐先用轻量版翻译一页。
 
-### 1. 双击安装脚本
+### 1. 在 Zotero 中安装插件
 
-下载上方 **Windows 快速安装包**，右键选择「全部解压」，打开 `PaperLingo` 文件夹，双击 **`Install-Windows.cmd`**。首次运行需要联网，安装依赖、下载字体和排版资源可能需要几分钟。看到「环境已准备好」后，打开同一文件夹里的 `dist`。
+打开 [Zotero](https://www.zotero.org/download/)，点 **工具 → 插件 → 齿轮 → 从文件安装插件**，选中 `PaperLingo-2.6.0.xpi`。
 
-### 2. 把插件装进 Zotero
+### 2. 点「一键配置运行环境」
 
-在 Zotero 里点 **工具 → 插件 → 齿轮 → 从文件安装插件**，选中 `dist` 里的 **`PaperLingo-2.5.0.xpi`**。XPI 直接安装，无需解压。插件会识别第 1 步准备的环境。
+在文库中右键一份已下载的论文 PDF，选 **PaperLingo 论文翻译…**，点 **一键配置运行环境**。插件会下载独立的 Python 3.12、安装排版组件并准备字体。看到「独立运行环境已就绪」即可继续。
 
-### 3. 点「下载并安装」
+电脑上没装 Python 或已装其他版本都可以。插件不会修改系统 Python、全局环境变量或已有项目。已有可用环境时可跳过这一步。
 
-选中文库里一份已下载的论文 PDF，右键 → **PaperLingo 论文翻译… → 一键安装本地模型**。保留默认的 **轻量版**，点 **下载并安装**。
+### 3. 选择模型，点「下载并安装」
+
+展开 **一键安装本地模型**，选轻量版或精翻版，点 **下载并安装**。
 
 | 选择 | 权重大小 | 适合谁 |
 |---|---:|---|
@@ -31,11 +33,11 @@
 
 插件会准备推理程序（约 31 MB）、校验模型、填写路径并试译短句。**看到「试译成功」后，点「试译首页」即可生成第一份双语 PDF。** 想翻译全文时，回到原文，把「翻译范围」改为「整篇论文」。
 
-> 想装到 D 盘？下载前展开「安装位置与下载选项」，点「更改目录」。中途取消后，选回同一模型和目录，重新点击安装即可尝试续传。遇到下载或硬件问题，请看[常见问题](docs/guide.md#故障排查)。
+> 想把模型和推理程序装到 D 盘？下载前展开「安装位置与下载选项」，点「更改目录」。中途取消后，选回同一模型和目录，重新点击安装即可尝试续传。遇到下载或硬件问题，请看[常见问题](docs/guide.md#故障排查)。
 
 ## 从旧版升级
 
-已有可用翻译环境的用户只需下载 [XPI 安装包](https://github.com/suliuguang6/PaperLingo/releases/download/v2.5.0/PaperLingo-2.5.0.xpi)，从 Zotero 插件管理器覆盖安装。已有模型、术语和环境设置会保留。可以直接翻译，或展开「一键安装本地模型」添加另一款模型。
+已有可用翻译环境的用户只需下载 [XPI 安装包](https://github.com/suliuguang6/PaperLingo/releases/download/v2.6.0/PaperLingo-2.6.0.xpi)，从 Zotero 插件管理器覆盖安装。已有模型、术语和环境设置会保留。可直接翻译。希望切换到插件管理的 Python 时，请在「运行环境」中点「重新配置独立运行环境」。原环境会保留。
 
 ## 还有哪些选择？
 

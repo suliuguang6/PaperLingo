@@ -1,6 +1,6 @@
 # 第三方组件和授权
 
-PaperLingo 的插件代码、项目脚本、配套图标和文档以 [AGPL-3.0-only](LICENSE) 发布。下表中的软件由用户另行安装，或由 Python 包管理器安装。XPI 和源码压缩包均不包含这些第三方程序、模型权重或论文。
+PaperLingo 的插件代码、项目脚本、配套图标和文档以 [AGPL-3.0-only](LICENSE) 发布。下表中的软件由用户另行安装，或在用户启动配置时下载。XPI 和源码压缩包均不包含这些第三方程序、模型权重或论文。
 
 | 项目 | 用途 | 授权或使用条款 |
 | --- | --- | --- |
@@ -17,6 +17,8 @@ PaperLingo 的插件代码、项目脚本、配套图标和文档以 [AGPL-3.0-o
 本项目的 Zotero 论文翻译工作流受到 [guaguastandup/zotero-pdf2zh](https://github.com/guaguastandup/zotero-pdf2zh) 启发。PaperLingo 是独立项目。
 
 ## 一键安装使用的外部文件
+
+点击「一键配置运行环境」时，从 [Astral 的 python-build-standalone 20261215](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 获取 CPython 3.12.16 的 Windows x64 独立发行包。许可与第三方声明见该发行包和 [CPython 许可说明](https://docs.python.org/3.12/license.html)。Python 压缩包的 SHA-256 固定在 [bootstrap.js](src/bootstrap.js) 中。依赖的 PyPI 下载地址及 SHA-256 见 [windows-312.lock](src/windows-312.lock)。字体与版面资源由 BabelDOC 准备。
 
 点击「下载并安装」后，程序按需获取下列上游文件。发行包不包含模型和第三方二进制文件。
 

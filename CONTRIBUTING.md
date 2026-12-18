@@ -7,6 +7,7 @@
 | `src/bootstrap.js` | Zotero 菜单、偏好、模型列表、子进程与附件 |
 | `src/panel.xhtml` | 翻译设置、进度和完成统计 |
 | `src/worker.py` | 本地推理、Codex、术语匹配和版面处理 |
+| `src/windows-312.lock` | 独立环境的 Windows x64 依赖下载地址和 SHA-256 |
 | `src/provision.py` | 运行库、模型下载、校验、续传和解压 |
 | `Install-Windows.cmd` | 调用环境准备脚本的 Windows 入口 |
 | `src/manifest.json` | 插件 ID、版本、Zotero 兼容范围 |
@@ -21,6 +22,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install PyMuPDF==1.25.2
 node --check src/bootstrap.js
 node tests/test_registry.js
+node tests/test_runtime.js
 python tests/test_provision.py
 .\.venv\Scripts\python.exe tests/test_models.py
 .\.venv\Scripts\python.exe tests/test_terms.py
@@ -34,3 +36,14 @@ python tests/test_provision.py
 提交问题请提供 Windows、Zotero、插件、Python 和 llama.cpp 版本，说明模型格式、操作步骤、预期与实际结果。请先移除论文正文、用户名、绝对路径、术语表、密钥和登录信息。涉及敏感信息的问题请先联系维护者，不要将敏感材料贴到公开 Issue。
 
 提交补丁前，请确保有权在本项目的 [AGPL-3.0-only](LICENSE) 条款下提供相关修改。
+
+## 更新独立环境
+
+使用 Windows x64 的 CPython 3.12 和 pip 执行下列命令生成解析报告与锁文件。核对来源、版本、校验值和 Git 差异后重新构建。报告只用于本地生成，不提交到仓库。
+
+```powershell
+python -m pip --isolated install --dry-run --ignore-installed --only-binary=:all: --report dist/report.json -r requirements.txt
+python build.py --lock dist/report.json
+```
+
+更新解释器时核对上游发行附件，更新 `src/bootstrap.js` 中的下载地址、字节数、SHA-256 和版本断言。使用独立 Zotero 配置测试首次安装、取消、重开识别和 PDF 排版，避免用日常文库做测试。
