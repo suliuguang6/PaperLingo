@@ -1,0 +1,33 @@
+name: Windows build and tests
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Verify the installation path without downloading layout assets
+        run: python setup_env.py --skip-warmup
+      - run: node --check src/bootstrap.js
+      - run: node tests/test_registry.js
+      - run: .\.venv\Scripts\python.exe tests/test_models.py
+      - run: .\.venv\Scripts\python.exe tests/test_terms.py
+      - run: .\.venv\Scripts\python.exe tests/test_summary.py
+      - run: python build.py
+      - run: python tests/test_release.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PaperLingo-Windows
+          path: dist/*
+          if-no-files-found: error

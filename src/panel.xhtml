@@ -1,0 +1,137 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<div xmlns="http://www.w3.org/1999/xhtml" lang="zh-CN">
+<style>
+:host { all:initial; }
+dialog {
+ color-scheme:light dark; --paper:light-dark(#fff,#202628); --ink:light-dark(#182b31,#e9f5f6);
+ --quiet:light-dark(#51666b,#b0c3c9); --rule:light-dark(#d8e1e3,#405155);
+ --accent:light-dark(#116962,#83dacb); --pale:light-dark(#eef7f5,#203b39);
+ color:var(--ink);background:var(--paper);border:1px solid var(--rule);border-radius:16px;
+ box-shadow:0 16px 60px #001e3033; width:min(470px,85vw); max-height:88vh;
+ padding:0; font:14px/1.55 "Microsoft YaHei UI",sans-serif; overflow:auto;
+}
+dialog::backdrop{background:rgba(8,22,34,.32)}
+*{box-sizing:border-box}
+header,footer,.row,.line{display:flex;gap:12px;align-items:center}
+header{padding:19px 22px 15px;border-bottom:1px solid var(--rule)}
+h2{font-size:18px;letter-spacing:.4px;margin:0}
+small,.hint{color:var(--quiet);font-size:12px}
+small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+main{padding:16px 22px 4px}
+.row{align-items:flex-start;margin-bottom:12px}
+label,.col{display:block;min-width:0;flex:1}
+input,select,textarea,button{
+ font:inherit;color:inherit;border:1px solid var(--rule);background:var(--paper);
+ padding:7px 10px;border-radius:7px;margin:4px 0 0;width:100%;min-width:0;
+}
+input,select,button{height:36px}
+textarea{resize:vertical}
+button,select,summary{cursor:pointer}
+button{margin:0;width:auto;font-weight:600}
+button:hover{border-color:var(--accent);background:var(--pale)}
+button:disabled{cursor:default;opacity:.55}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#go,#open{background:#106c63;color:white;border-color:#106c63;padding-inline:18px}
+#go:hover,#open:hover{background:#07534d}
+summary{color:var(--accent);font-size:13px;margin:10px 0}
+.hint{background:var(--pale);padding:10px 12px;border-radius:8px;margin-top:14px}
+footer{justify-content:flex-end;padding:14px 22px 20px;gap:9px}
+#status{margin:12px 22px 0;color:var(--accent);overflow-wrap:anywhere}
+#status:empty,[hidden]{display:none!important}
+#status.bad{color:light-dark(#af3526,#ffb0a4)}
+progress{accent-color:var(--accent);width:100%;height:8px}
+#meter{padding:12px 22px 0}
+#pages{margin-bottom:12px}
+#test{margin-right:auto;color:var(--accent)}
+#icon{width:40px;height:40px}
+dialog.compact{position:fixed;inset:auto 18px 18px auto;margin:0;width:min(380px,80vw)}
+dialog.compact{z-index:2147483646}
+#summary{padding:14px 22px 0;user-select:text;font-variant-numeric:tabular-nums}
+#runInfo{font-size:13px;color:var(--quiet);margin:0 0 12px}
+#summary dl{margin:0}
+#summary dd{margin:0;font-weight:600}
+#timing{display:grid;grid-template-columns:1fr 1fr;background:var(--pale);border-radius:10px;padding:11px 0}
+#timing>div{padding:0 14px}
+#timing>div+div{border-left:1px solid var(--rule)}
+#timing dt{font-size:12px;color:var(--quiet)}
+#timing dd{font-size:17px;color:var(--accent);margin-top:2px}
+#metrics{padding-top:8px}
+#metrics>div{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:5px 0}
+#metrics>div+div{border-top:1px solid var(--rule)}
+#metrics dt{color:var(--quiet);font-size:13px}
+#engine{font-weight:600;text-overflow:ellipsis}
+#which,#runInfo{overflow-wrap:anywhere}
+#management{border-block:1px solid var(--rule);padding:4px 0}
+.modelBar{position:relative}
+#pickModel{position:absolute;right:0;top:8px;font-size:13px;padding:3px 10px;height:32px;color:var(--accent);background:var(--pale);border-color:transparent}
+#modelCount{font-size:12px;color:var(--quiet);margin-left:6px}
+#management summary{width:58%}
+#management small,#environment small{white-space:normal;margin:5px 0 10px;overflow-wrap:anywhere}
+.pathRow{display:flex;gap:8px;align-items:end;margin-bottom:8px}
+.pathRow input{flex:1}
+.pathRow button,#removeModel{font-size:13px;white-space:nowrap}
+#removeModel{font-weight:400;height:auto;padding:3px 7px;color:var(--quiet)}
+#activePath{flex:1;user-select:text}
+#editModel{background:var(--pale);border-radius:8px;padding:10px 12px;margin-bottom:8px}
+#editModel .row{margin-bottom:4px}
+#editModel small{margin:0}
+#newPath{font-size:13px}
+#terms{min-height:94px;max-height:32vh;user-select:text}
+#termsInfo,#termsCount{color:var(--accent);font-size:12px}
+#termsInfo.invalid{color:light-dark(#af3526,#ffb0a4)}
+#termsInfo{margin-left:auto}
+#termNote{white-space:normal;margin:2px 0 12px}
+</style>
+<dialog id="panel" aria-labelledby="heading">
+<header><img id="icon" alt=""/><div class="col"><h2 id="heading">PaperLingo 论文翻译</h2><small id="filename"></small></div></header>
+<main id="setup">
+<div class="row"><label>翻译方向<select id="lang"><option value="zh">英文 → 简体中文</option><option value="en">中文 → 英文</option></select></label>
+<label>PDF 版式<select id="layout"><option value="dual">左右对照</option><option value="alternate">双语交替页</option><option value="mono">仅译文</option></select></label></div>
+<div class="row"><label>翻译方式<select id="engine"></select></label>
+<label>翻译范围<select id="scope"><option value="1">仅首页 · 试译</option><option value="">整篇论文</option><option value="range">指定页码</option></select></label>
+</div>
+<input id="pages" hidden="hidden" placeholder="PDF 页码，例如 3 或 2-6" aria-label="指定页码"/>
+<div class="modelBar">
+<button id="pickModel">＋ 导入 GGUF</button>
+<details id="management"><summary>本地模型管理<span id="modelCount"></span></summary>
+<div id="editModel" hidden="hidden">
+<div class="row"><label>显示名称<input id="modelName" maxlength="48" spellcheck="false"/></label>
+<label>推理设备<select id="device"><option value="auto">自动分配</option><option value="gpu">优先 GPU</option><option value="cpu">仅 CPU</option></select></label></div>
+<div class="line"><small id="activePath"></small><button id="removeModel">从列表移除</button></div>
+</div>
+<div class="pathRow"><input id="newPath" placeholder="也可粘贴 .gguf 文件的完整路径" aria-label="新模型文件路径" spellcheck="false"/><button id="addPath">添加</button></div>
+<small>支持 llama.cpp 可加载的 GGUF 文本模型，可多选。仅保存路径，移除不会删除文件。请使用可信来源的模型。</small>
+</details>
+</div>
+<details id="environment"><summary>运行环境</summary>
+<label for="python">Python 解释器</label><div class="pathRow"><input id="python" placeholder="选择已安装 BabelDOC 的 python.exe" spellcheck="false"/><button id="pick-python">浏览</button></div>
+<label for="server">本地推理程序</label><div class="pathRow"><input id="server" placeholder="选择 llama-server.exe" spellcheck="false"/><button id="pick-server">浏览</button></div>
+<small>仅选择可信的本机程序。Codex 模式只需要 Python 和已登录的 Codex。路径修改后自动保存。</small>
+</details>
+<details><summary>全局术语偏好<span id="termsCount"></span></summary>
+<div class="line"><label for="terms">全局术语偏好</label><span id="termsInfo" role="status"></span></div>
+<textarea rows="4" id="terms" placeholder="每行一条，例如&#10;thermal conductivity = 导热系数&#10;task allocation = 任务分配" spellcheck="false" aria-describedby="termNote"></textarea>
+<small id="termNote">当前 Zotero 配置下的所有文库、分类和论文共用。每行写一组“英文 = 中文”，中译英时自动反向匹配。删除行即可移除术语。</small>
+
+</details>
+<div class="hint" id="noModels" hidden="hidden"><strong>添加你的第一个本地模型</strong><br/>点击「导入 GGUF」，在「运行环境」中选择 Python 和 llama-server.exe，再点击「测试模型」。</div>
+<div class="hint" id="localhint"><strong id="which"></strong><br/>在本机翻译，论文不会发送到云端。完成后释放模型，译文另存为新附件。</div>
+<div id="codexhint" hidden="hidden" class="hint"><strong>ChatGPT 登录 · 通过本机 Codex</strong><br/>翻译时会把选定页的文本和匹配到的术语发送给 OpenAI，使用账号的 Codex 额度。PDF 在本机排版并另存，原文保留。</div>
+</main>
+<section id="summary" hidden="hidden" aria-label="本次翻译统计" aria-live="polite">
+<p id="runInfo"></p>
+<dl id="timing">
+<div title="从启动任务到译文附件保存成功，含模型加载、排版和保存"><dt>总耗时</dt><dd id="total"></dd></div>
+<div title="总耗时除以处理的原文页数"><dt>平均每页</dt><dd id="average"></dd></div>
+</dl>
+<dl id="metrics">
+<div><dt>处理原文</dt><dd id="pageCount"></dd></div>
+<div title="相同的原文片段只统计一次"><dt>去重段落</dt><dd id="segments"></dd></div>
+<div><dt>翻译批次</dt><dd id="calls"></dd></div>
+<div title="各批次调用翻译引擎的累计用时，已计入总耗时"><dt>其中，模型调用耗时</dt><dd id="translationTime"></dd></div>
+</dl>
+</section>
+<div id="meter" hidden="hidden"><progress max="100" id="bar"></progress></div>
+<div id="status" role="status"></div>
+<footer><button id="test">检查登录</button><button id="stop">关闭</button><button id="go">试译首页</button><button id="open" hidden="hidden">打开译文</button></footer>
+</dialog></div>

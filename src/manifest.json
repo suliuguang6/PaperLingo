@@ -1,0 +1,19 @@
+{
+  "manifest_version": 2,
+  "name": "PaperLingo · 论文翻译",
+  "version": "2.4.1",
+  "description": "导入本地 GGUF 模型或使用 Codex 翻译论文，生成双语或单语 PDF，并显示耗时和处理统计。",
+  "author": "PaperLingo",
+  "icons": {
+    "48": "book.svg",
+    "96": "book.svg"
+  },
+  "applications": {
+    "zotero": {
+      "id": "paperlingo@local.zotero",
+      "update_url": "https://paperlingo.invalid/updates.json",
+      "strict_min_version": "10.0",
+      "strict_max_version": "10.*"
+    }
+  }
+}

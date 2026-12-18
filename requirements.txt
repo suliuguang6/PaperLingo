@@ -1,0 +1,9 @@
+# Tested with Windows x64, CPython 3.12
+babeldoc==0.6.2
+PyMuPDF==1.25.2
+httpx==0.28.1
+joblib==1.6.0
+
+# BabelDOC 0.6.2 imports BitStream, which is absent from bitstring 5.x.
+bitstring==4.4.0
+-c constraints.txt

@@ -1,0 +1,529 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+/* PaperLingo for Zotero 10 */
+const { Subprocess } = ChromeUtils.importESModule("resource://gre/modules/Subprocess.sys.mjs");
+const NS = "http://www.w3.org/1999/xhtml";
+const PREFIX = "paperlingo.";
+let base, current;
+const menus = [];
+
+function packaged(uri) {
+    return new Promise((resolve,reject) => {
+        const request = new XMLHttpRequest();
+        request.open("GET",uri,true);
+        request.overrideMimeType("text/plain;charset=UTF-8");
+        request.onload = () => resolve(request.responseText);
+        request.onerror = () => reject(Error("无法读取插件文件。"));
+        request.send();
+    });
+}
+function install() {}
+function uninstall() {}
+function startup({ id, rootURI }) {
+    base = rootURI;
+    for (const [key, target] of [["item","main/library/item"], ["tools","main/menubar/tools"]]) {
+        const handle = Zotero.MenuManager.registerMenu({
+            menuID: "paperlingo-" + key, pluginID: id, target,
+            menus: [{
+                menuType: "menuitem", icon: base + "book.svg",
+                onShowing(_e, ctx) {
+                    ctx.menuElem.setAttribute("label", "PaperLingo 论文翻译…");
+                },
+                onCommand(e) {
+                    const win = e.target.ownerDocument.defaultView;
+                    showPanel(win).catch(err => Services.prompt.alert(win, "PaperLingo 论文翻译", err.message));
+                }
+            }]
+        });
+        if (handle) menus.push(handle);
+    }
+}
+
+function shutdown() {
+    for (let handle of menus.splice(0)) Zotero.MenuManager.unregisterMenu(handle);
+    current?.dispose();
+}
+
+async function selectedPDF(win) {
+    const items = win.ZoteroPane.getSelectedItems();
+    if (items.length !== 1) throw Error("请在文库中选中一篇论文或一个 PDF 附件。");
+    let item = items[0];
+    if (item.isRegularItem()) {
+        const list = (await item.getBestAttachments()).filter(a => a.isPDFAttachment()
+            && !/^(GPT|混元 1\.8B|混元 7B|PaperLingo) 译文/.test(a.getField("title")));
+        item = list[0];
+    }
+    if (!item?.isPDFAttachment()) throw Error("未找到原文 PDF，请直接选中 PDF 附件。");
+    const lib = Zotero.Libraries.get(item.libraryID);
+    if (!lib.editable || !lib.filesEditable) throw Error("当前文库不允许添加文件。");
+    const file = await item.getFilePathAsync();
+    if (!file || !(await IOUtils.exists(file))) throw Error("请先在 Zotero 下载并打开这份 PDF。");
+    return {item, file};
+}
+
+async function invoke(state, job, python, dir, onProgress) {
+    if (!validPath(python) || !/\\python\.exe$/i.test(python) || !PathUtils.isAbsolute(python) || !(await IOUtils.exists(python))) {
+        throw Error("请指定本机 python.exe，展开“运行环境”检查路径。");
+    }
+    const script = await packaged(base + "worker.py");
+    const home = PathUtils.parent(python);
+    const path = [home, PathUtils.join(home, "Library", "bin"), PathUtils.join(home,"Scripts"),
+        Services.env.get("PATH")].join(";");
+    if (state.cancelled) throw Error("已取消");
+    const proc = state.proc = await Subprocess.call({
+        command: python, arguments: ["-I", "-B", "-X", "utf8", "-c",
+            "import sys,json;exec(json.loads(sys.stdin.buffer.readline()))"],
+        workdir: dir, stderr: "pipe", environmentAppend: true,
+        environment: {PATH:path, TEMP:dir, TMP:dir, OPENAI_API_KEY:null, CODEX_API_KEY:null}
+    });
+    // A Windows GUI parent may not have a valid stderr handle. Always supply
+    // a real pipe and drain it concurrently, without saving any paper text.
+    const drain = (async () => {
+        try { while ((await proc.stderr.read()).byteLength) {} }
+        catch { /* A cancelled process may close the pipe mid-read. */ }
+    })();
+    let done, buffer = "";
+    try {
+        if (state.cancelled) throw Error("已取消");
+        await proc.stdin.write(JSON.stringify(script) + "\n" + JSON.stringify(job) + "\n");
+        await proc.stdin.close();
+        while (true) {
+            const chunk = await proc.stdout.readString();
+            if (!chunk) break;
+            buffer += chunk;
+            let lines = buffer.split("\n");
+            buffer = lines.pop();
+            for (let line of lines) {
+                if (!line.startsWith("{")) continue;
+                let event;
+                try { event = JSON.parse(line); } catch { continue; }
+                if (event.error) throw Error(event.error);
+                if (event.done) done = event;
+                if (event.label) onProgress(event);
+            }
+        }
+        const {exitCode} = await proc.wait();
+        if (exitCode || !done) throw Error("本地引擎提前退出，请检查 Python 环境和 BabelDOC 依赖。");
+        return done;
+    } finally {
+        if (!done) proc.kill(0);
+        await proc.wait();
+        await drain;
+        state.proc = null;
+    }
+}
+
+function duration(seconds) {
+    if (seconds < 59.95) return (seconds < 0.1 ? "<0.1" : seconds.toFixed(1)) + " 秒";
+    const total = Math.round(seconds);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor(total / 60) % 60;
+    return (hours ? hours + " 时 " : "") + minutes + " 分 " + total % 60 + " 秒";
+}
+
+// Local preferences only. Never load executable paths from an attachment or model metadata.
+const registryKey = "extensions.zotero.paperlingo.modelsV1";
+const setting = key => "extensions.zotero.paperlingo." + key;
+const devices = {auto:"自动分配",cpu:"仅 CPU",gpu:"优先 GPU"};
+function validPath(path) {
+    return typeof path === "string" && /^[a-z]:\\[^:*?"<>|\x00-\x1f]+$/i.test(path);
+}
+function normalizePath(value) {
+    return value.trim().replace(/^"(.*)"$/, "$1").replace(/\//g, "\\");
+}
+function pathKey(path) {
+    return normalizePath(path).toLowerCase();
+}
+async function exists(path) {
+    try { return validPath(path) && (await IOUtils.stat(path)).type === "regular"; }
+    catch { return false; }
+}
+async function checkModel(path) {
+    if (!validPath(path) || !/\.gguf$/i.test(path)) throw Error("请选择本地磁盘上的 .gguf 文件。");
+    if (!await exists(path)) throw Error("找不到模型文件，请检查路径或重新添加。");
+    let header;
+    try { header = await IOUtils.read(path,{maxBytes:24}); }
+    catch { throw Error("无法读取模型，请检查文件访问权限。"); }
+    if (header.length < 24 || String.fromCharCode(...header.slice(0,4)) !== "GGUF") {
+        throw Error("文件头无效，请选择完整的 GGUF 模型。");
+    }
+    if (/-\d{5}-of-\d{5}\.gguf$/i.test(path) && !/-00001-of-/i.test(path)) {
+        throw Error("请只选择分片模型的第一片，并将所有分片放在同一目录。");
+    }
+}
+function uniqueName(models, name) {
+    const stem = name.trim().slice(0,48) || "本地模型";
+    let candidate = stem;
+    for (let i=2; models.some(m => m.name.toLowerCase() === candidate.toLowerCase()); i++) {
+        candidate = stem.slice(0,40) + " (" + i + ")";
+    }
+    return candidate;
+}
+function storeModels(models) {
+    Services.prefs.setStringPref(registryKey,JSON.stringify(models));
+}
+async function loadModels(upgrading) {
+    const raw = Services.prefs.getStringPref(registryKey,"");
+    if (raw) {
+        let items;
+        try { items = JSON.parse(raw); } catch {}
+        if (!Array.isArray(items) || items.some(m => !m || typeof m.id!=="string" ||
+            !/^(hy18|hy7|gguf-[a-f0-9-]+)$/.test(m.id) || !validPath(m.path) ||
+            typeof m.name!=="string" || !m.name.trim() || !Object.hasOwn(devices,m.device))) {
+            throw Error("无法读取模型列表，请检查 Zotero 高级设置中的 paperlingo.modelsV1。");
+        }
+        return items;
+    }
+    // Detect the original installation once. A saved empty list is intentional.
+    if (!upgrading) return [];
+    const legacy = [
+        {id:"hy18", name:"混元 1.8B", path:"D:\\PaperLingo\\models\\Hy-MT2-1.8B-Q8_0.gguf",device:"auto"},
+        {id:"hy7", name:"混元 7B", path:"D:\\PaperLingo\\models\\Hy-MT2-7B-Q4_K_M.gguf",device:"auto"}
+    ];
+    const found = [];
+    for (const entry of legacy) if (await exists(entry.path)) found.push(entry);
+    storeModels(found);
+    return found;
+}
+async function chooseFiles(win, title, pattern, multiple=false) {
+    const {FilePicker} = ChromeUtils.importESModule("chrome://zotero/content/modules/filePicker.mjs");
+    const picker = new FilePicker();
+    picker.init(win,title,multiple ? picker.modeOpenMultiple : picker.modeOpen);
+    picker.appendFilter(title,pattern);
+    if (await picker.show() !== picker.returnOK) return [];
+    return multiple ? picker.files : [picker.file];
+}
+
+
+async function showPanel(win) {
+    if (current) {
+        current.panel.focus();
+        return;
+    }
+    const source = await selectedPDF(win);
+    const markup = await packaged(base + "panel.xhtml");
+    // Only migrate paths used by a previous installation. Never guess program
+    // locations on a new user's machine.
+    const upgrading = !!Services.prefs.getStringPref(setting("engineV2"),"") &&
+        !Services.prefs.prefHasUserValue(registryKey);
+    let models = await loadModels(upgrading);
+    const defaults = upgrading ? {python:"D:\\PDF_Translator\\env\\python.exe",server:"D:\\PaperLingo\\runtime\\b13364\\llama-server.exe"} : {python:"",server:""};
+    if (upgrading) {
+        for (const key of Object.keys(defaults)) {
+            if (await exists(defaults[key]) && !Services.prefs.prefHasUserValue(setting(key))) {
+                Services.prefs.setStringPref(setting(key),defaults[key]);
+            }
+        }
+    }
+    if (current) return;
+    const doc = win.document;
+    const host = doc.createElementNS(NS,"div");
+    const root = host.attachShadow({mode:"closed"});
+    const parsed = new DOMParser().parseFromString(markup, "application/xml");
+    root.appendChild(doc.importNode(parsed.documentElement,true));
+    const el = id => root.getElementById(id);
+    const panel = el("panel");
+    // Keep terminology independent of the item, collection, library and engine.
+    const termKey = "extensions.zotero." + PREFIX + "globalTerms";
+    const terms = el("terms");
+    terms.value = Services.prefs.getStringPref(termKey, "");
+    let saved = terms.value;
+    function saveTerms() {
+        const text = terms.value;
+        const info = el("termsInfo");
+        try {
+            if (text !== saved) {
+                Services.prefs.setStringPref(termKey, text);
+                saved = text;
+            }
+        } catch {
+            info.className = "invalid";
+            info.textContent = "保存失败，请复制备份后重试。";
+            return;
+        }
+        const lines = text.split(/\r?\n/).filter(line => line.trim());
+        const valid = lines.filter(line => /^\s*[^=＝→\s].*?(?:=|＝|→|翻译成)\s*\S/.test(line)).length;
+        el("termsCount").textContent = valid ? " · " + valid + " 条" : "";
+        info.className = valid === lines.length ? "" : "invalid";
+        info.textContent = valid === lines.length
+            ? (lines.length ? "已自动保存" : "输入后自动保存")
+            : "已保存，" + (lines.length-valid) + " 行格式不完整，翻译时跳过";
+    }
+    terms.addEventListener("input", saveTerms);
+    saveTerms();
+    const state = current = { panel, dispose, proc:null, busy:false, cancelled:false };
+    doc.documentElement.appendChild(host);
+    function dispose() {
+        saveTerms();
+        state.cancelled = true;
+        state.proc?.kill(0);
+        win.removeEventListener("unload",dispose);
+        if (panel.open) panel.close();
+        host.remove();
+        if (current === state) current = null;
+    }
+    win.addEventListener("unload",dispose,{once:true});
+    el("icon").src = base + "book.svg";
+    el("filename").textContent = PathUtils.filename(source.file);
+    el("filename").title = source.file;
+    const engine = el("engine");
+    const selected = () => models.find(m => m.id===engine.value);
+    const local = () => selected()?.name;
+    const engineKey = setting("engineV2");
+    const getPref = key => Services.prefs.getStringPref(setting(key),"");
+    for (const [key, fallback] of [["lang","zh"],["layout","dual"]]) {
+        el(key).value = getPref(key) || fallback;
+        if (!el(key).value) el(key).value = fallback;
+    }
+    for (const key of ["python","server"]) {
+        const field = el(key);
+        field.value = getPref(key);
+        field.onchange = () => {
+            field.value = normalizePath(field.value);
+            Services.prefs.setStringPref(setting(key),field.value);
+        };
+        el("pick-"+key).onclick = async () => {
+            try {
+                const exe = key==="python" ? "python.exe" : "llama-server.exe";
+                const [path] = await chooseFiles(win,"选择 " + exe,exe);
+                if (!path || current!==state) return;
+                if (!validPath(path) || PathUtils.filename(path).toLowerCase()!==exe) throw Error("请选择本机的 "+exe+"。");
+                field.value = path;
+                field.onchange();
+                status("已保存 "+exe+" 路径。");
+            } catch (e) { status(e.message,true); }
+        };
+    }
+    el("scope").onchange = () => {
+        el("pages").hidden = el("scope").value !== "range";
+        el("go").textContent = el("scope").value === "1" ? "试译首页" : "开始翻译";
+    };
+    function status(msg, bad=false) {
+        el("status").textContent = msg;
+        el("status").className = bad ? "bad" : "";
+    }
+    function syncEngine() {
+        const model = selected();
+        const cloud = engine.value==="codex";
+        const empty = !model && !cloud;
+        el("go").disabled = empty || adding;
+        el("test").disabled = empty || adding;
+        el("test").hidden = state.busy || !el("open").hidden;
+        el("codexhint").hidden = !cloud;
+        el("localhint").hidden = !model;
+        el("noModels").hidden = !empty;
+        el("editModel").hidden = !model;
+        el("test").textContent = cloud ? "检查登录" : "测试模型";
+        el("modelCount").textContent = models.length + " 个";
+        engine.title = model?.path || "";
+        if (model) {
+            el("which").textContent = model.name + " · " + devices[model.device];
+            el("modelName").value = model.name;
+            el("device").value = model.device;
+            el("activePath").textContent = model.path;
+        }
+    }
+    function renderList(preferred) {
+        engine.replaceChildren();
+        function add(value, text) {
+            const option = doc.createElementNS(NS,"option");
+            option.value = value;
+            option.textContent = text;
+            engine.appendChild(option);
+        }
+        if (!models.length) add("","请添加本地模型");
+        for (const m of models) add(m.id,m.name);
+        add("codex","Codex · 自动");
+        engine.value = preferred==="codex" || models.some(m=>m.id===preferred) ? preferred : (models[0]?.id || "");
+        syncEngine();
+    }
+    function remember() {
+        // A new profile that first chooses Codex must not trigger legacy discovery.
+        if (!Services.prefs.prefHasUserValue(registryKey)) storeModels(models);
+        Services.prefs.setStringPref(engineKey,engine.value);
+    }
+    function commit(next,id) {
+        storeModels(next);
+        models = next;
+        renderList(id);
+        remember();
+    }
+    let adding = false;
+    renderList(getPref("engineV2"));
+    engine.onchange = () => {status(""); syncEngine(); remember();};
+    async function importModels(paths) {
+        if (adding || state.busy || !paths.length || current!==state) return;
+        adding = true;
+        for (const id of ["pickModel","addPath","removeModel","engine","device","modelName"]) el(id).disabled=true;
+        syncEngine();
+        try {
+            const next = models.slice();
+            let last, count=0;
+            const errors=[];
+            for (const raw of paths) {
+                const path = normalizePath(raw);
+                try { await checkModel(path); }
+                catch (e) { errors.push(e.message); continue; }
+                last = next.find(m => pathKey(m.path)===pathKey(path));
+                if (!last) {
+                    const name = uniqueName(next,PathUtils.filename(path).replace(/\.gguf$/i,""));
+                    last = {id:"gguf-"+win.crypto.randomUUID(),name,path,device:"auto"};
+                    next.push(last);
+                    count++;
+                }
+            }
+            if (current!==state) return;
+            if (last) {
+                commit(next,last.id);
+                el("newPath").value = "";
+                if (!el("server").value || !el("python").value) el("environment").open=true;
+            }
+            const msg = count ? "已添加 "+count+" 个模型。" : last ? "列表中已有此模型，已选中。" : "";
+            status(msg+(errors.length ? "有 "+errors.length+" 个文件未添加。"+errors[0] : "可点击「测试模型」试译。"),!!errors.length);
+        } catch (e) { status("添加失败。"+e.message,true); }
+        finally {
+            adding = false;
+            for (const id of ["pickModel","addPath","removeModel","engine","device","modelName"]) el(id).disabled=false;
+            syncEngine();
+        }
+    }
+    el("pickModel").onclick = async () => {
+        try { await importModels(await chooseFiles(win,"导入本地模型","*.gguf",true)); }
+        catch (e) { el("management").open=true; status("无法打开文件选择器，请在模型管理中粘贴文件路径。",true); }
+    };
+    el("addPath").onclick = () => importModels([el("newPath").value]);
+    el("newPath").onkeydown = e => { if (e.key==="Enter") {e.preventDefault();el("addPath").click();} };
+    el("device").onchange = el("modelName").onchange = () => {
+        const active = selected();
+        if (!active) return;
+        const name = uniqueName(models.filter(m=>m!==active),el("modelName").value.trim() || active.name);
+        try {
+            commit(models.map(m=>m===active ? {...m,name,device:el("device").value} : m),active.id);
+            status("已保存模型设置。");
+        } catch (e) { syncEngine(); status(e.message,true); }
+    };
+    el("removeModel").onclick = () => {
+        const active = selected();
+        if (!active || adding || !Services.prompt.confirm(win,"从列表移除模型？","仅移除「"+active.name+"」的配置，磁盘上的模型文件会保留。")) return;
+        commit(models.filter(m=>m!==active),"");
+        status("已从列表移除，模型文件仍在原位置。");
+    };
+
+
+    function showSummary(job, result, layout, elapsed) {
+        const direction = job.lang === "zh" ? "英译中" : "中译英";
+        const scope = job.pages ? "第 " + job.pages.replace("-", "–") + " 页" : "全文";
+        el("runInfo").textContent = [job.model?.name || "Codex",direction,layout,scope].join(" · ");
+        el("total").textContent = duration(elapsed);
+        el("average").textContent = duration(elapsed / result.pages);
+        el("pageCount").textContent = result.pages + " 页";
+        el("segments").textContent = result.segments + " 段";
+        el("calls").textContent = result.calls + " 批";
+        el("translationTime").textContent = duration(result.translationSeconds);
+        status("");
+    }
+
+    function mode(busy, completed=false) {
+        state.busy = busy;
+        el("heading").textContent = completed ? "翻译完成，译文已保存" : "PaperLingo 论文翻译";
+        el("summary").hidden = !completed;
+        el("meter").hidden = !busy;
+        el("open").hidden = !completed;
+        for (let id of ["setup","go","test"]) el(id).hidden = busy || completed;
+        syncEngine();
+        el("stop").textContent = busy ? "取消任务" : "关闭";
+        el("stop").disabled = false;
+        if (panel.open) panel.close();
+        panel.classList.toggle("compact",busy || completed);
+        if (busy || completed) panel.show();
+        else panel.showModal();
+    }
+    function stop() {
+        if (!state.busy) return dispose();
+        if (el("stop").disabled) return;
+        state.cancelled = true;
+        state.proc?.kill(0);
+        status("正在取消…");
+    }
+    el("stop").onclick = stop;
+    panel.oncancel = e => { e.preventDefault(); stop(); };
+    async function start(test) {
+        if (state.busy || adding) return;
+        saveTerms();
+        let dir, keep = false, completed = false;
+        state.cancelled = false;
+        try {
+            const pages = el("scope").value === "range" ? el("pages").value.trim() : el("scope").value;
+            if (!test && el("scope").value === "range" && !/^[1-9]\d{0,5}(-[1-9]\d{0,5})?$/.test(pages))
+                throw Error("请输入单页或连续页码，例如 3 或 2-6。");
+            const read = k => el(k).value.trim();
+            const model = selected();
+            if (!model && engine.value!=="codex") throw Error("请先添加并选择本地模型。");
+            const python = normalizePath(read("python"));
+            const server = normalizePath(read("server"));
+            if (!validPath(python) || !/\\python\.exe$/i.test(python) ||
+                (model && (!validPath(server) || !/\\llama-server\.exe$/i.test(server)))) {
+                el("environment").open=true;
+                throw Error(model ? "请在运行环境中选择 python.exe 和 llama-server.exe。" : "请在运行环境中选择 python.exe。");
+            }
+            const began = win.performance.now();
+            const job = {test, pages, engine:model ? "local" : "codex", lang:read("lang"),layout:read("layout"),
+                terms:test ? "" : read("terms"), ...(model ? {model,server} : {})};
+            remember();
+            for (const k of ["lang","layout","python","server"]) Services.prefs.setStringPref(setting(k),read(k));
+            mode(true);
+            el("bar").removeAttribute("value");
+            status(local() ? "正在启动 " + local() + "…" : test ? "正在检查本机 ChatGPT 登录…" : "正在启动本地排版引擎…");
+            dir = await IOUtils.createUniqueDirectory(PathUtils.tempDir, "PaperLingo");
+            if (!test) await IOUtils.copy(source.file,PathUtils.join(dir,"source.pdf"));
+            const result = await invoke(state,job,python,dir,ev => {
+                if (state.cancelled) return;
+                if (ev.batch) return status(ev.label);
+                if (local() && ev.progress >= 38 && ev.progress < 85) ev.label = local() + " 正在翻译";
+                el("bar").value = ev.progress;
+                status(ev.label + " · " + ev.progress + "%");
+            });
+            if (state.cancelled) throw Error("已取消");
+            if (test) {
+                status(local() ? local() + " 测试通过 · " + result.sample : "已检测到 Codex 的 ChatGPT 登录 · 尚未发送论文");
+                return;
+            }
+            status("正在添加译文附件…");
+            el("stop").disabled = true;
+            const item = source.item;
+            const name = {dual:"左右对照",alternate:"交替页",mono:"单语"}[job.layout];
+            const suffix = (job.lang === "zh" ? "中文" : "英文") + name + (pages ? " · p." + pages : "");
+            const file = PathUtils.join(dir, "translated.pdf");
+            const options = {
+                file, libraryID:item.libraryID, contentType:"application/pdf",
+                title:(model ? "PaperLingo 译文 · " + model.name : "GPT 译文") + " · " + suffix + " · " + PathUtils.filename(source.file).replace(/\.pdf$/i,""),
+                fileBaseName:(model ? model.id.slice(0,13) : "GPT") + "-" + job.lang + "-" + job.layout + (pages ? "-p" + pages : "") + "-" + item.key
+            };
+            if (item.parentID) options.parentItemID = item.parentID;
+            else options.collections = item.getCollections();
+            keep = true;
+            const attachment = await Zotero.Attachments.importFromFile(options);
+            keep = false;
+            completed = true;
+            showSummary(job, result, name, (win.performance.now() - began) / 1000);
+            el("open").onclick = () => { dispose(); win.ZoteroPane.viewAttachment(attachment.id); };
+        } catch (e) {
+            status(state.cancelled ? (local() ? "本地任务已取消。" : "已取消，已发出的请求仍可能占用额度。") : keep ?
+                "导入失败。译文暂存于 " + PathUtils.join(dir,"translated.pdf") : e.message, !state.cancelled);
+        } finally {
+            if (dir) {
+                try {
+                    if (keep) {
+                        for (const path of await IOUtils.getChildren(dir)) {
+                            if (PathUtils.filename(path) !== "translated.pdf") await IOUtils.remove(path,{recursive:true});
+                        }
+                    } else await IOUtils.remove(dir,{recursive:true});
+                } catch { Zotero.debug("PaperLingo: temporary files could not be removed"); }
+            }
+            if (current === state) mode(false,completed);
+        }
+    }
+    el("go").onclick = () => start(false);
+    el("test").onclick = () => start(true);
+    mode(false);
+    return {el, start, state};
+}

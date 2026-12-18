@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Run from a source checkout after python build.py."""
+from hashlib import sha256
+from pathlib import Path
+import re
+import sys
+from zipfile import ZipFile
+
+root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root))
+from build import DIST, NAME, SOURCES, VERSION, RUNTIME, NOTICES
+
+xpi, src = DIST / (NAME + ".xpi"), DIST / (NAME + "-source.zip")
+with ZipFile(xpi) as plugin, ZipFile(src) as code:
+    assert plugin.testzip() is None and code.testzip() is None
+    assert sorted(plugin.namelist()) == sorted(RUNTIME + NOTICES)
+    assert sorted(code.namelist()) == sorted("PaperLingo/" + s for s in SOURCES)
+    for p in plugin.namelist():
+        assert plugin.read(p) == code.read("PaperLingo/" + ("" if p in NOTICES else "src/") + p)
+    assert b"GNU AFFERO GENERAL PUBLIC LICENSE" in plugin.read("LICENSE")
+    assert b"testPanel" not in plugin.read("bootstrap.js")
+    assert b"codex.exe" in plugin.read("worker.py")
+    for p in code.namelist():
+        assert not re.search(rb"[A-Za-z]:[\\/]+Users[\\/]+",code.read(p),re.I), p
+        assert not p.lower().endswith((".pdf",".gguf",".sqlite",".xpi",".exe",".dll"))
+    for path in (root / s for s in SOURCES if s.endswith(".md")):
+        for ref in re.findall(r"\]\(([^)\s]+)\)",path.read_text(encoding="utf-8")):
+            if not ref.startswith(("https://","#")):
+                assert (path.parent/ref.split("#")[0]).is_file(), (path,ref)
+    assert VERSION in (root / "CHANGELOG.md").read_text(encoding="utf-8")
+checks = (DIST / "SHA256SUMS.txt").read_text(encoding="ascii").splitlines()
+assert checks == [f"{sha256(p.read_bytes()).hexdigest()}  {p.name}" for p in (xpi,src)]
+print("Release checks passed")
