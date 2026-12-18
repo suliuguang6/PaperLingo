@@ -13,13 +13,13 @@ SRC = ROOT / "src"
 DIST = ROOT / "dist"
 VERSION = json.loads((SRC / "manifest.json").read_text(encoding="utf-8"))["version"]
 NAME = "PaperLingo-" + VERSION
-RUNTIME = ("manifest.json", "bootstrap.js", "worker.py", "panel.xhtml", "book.svg", "provision.py", "windows-312.lock")
+RUNTIME = ("manifest.json", "bootstrap.js", "worker.py", "panel.xhtml", "book.svg", "provision.py", "warmup.py", "windows-312.lock")
 NOTICES = ("LICENSE", "THIRD_PARTY.md")
 SOURCES = (
     *("src/" + s for s in RUNTIME), *NOTICES,
     "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "docs/guide.md",
     "Install-Windows.cmd", "tests/test_provision.py", "requirements.txt", "constraints.txt", "build.py", "setup_env.py", ".gitignore", ".gitattributes",
-    ".github/workflows/check.yml", "tests/test_models.py", "tests/test_registry.js", "tests/test_runtime.js",
+    ".github/workflows/check.yml", "tests/test_models.py", "tests/test_registry.js", "tests/test_runtime.js", "tests/test_warmup.py",
     "tests/test_summary.py", "tests/test_terms.py", "tests/test_release.py",
 )
 
@@ -45,7 +45,7 @@ def build_xpi():
     DIST.mkdir(exist_ok=True)
     for name in ("panel.xhtml", "book.svg"):
         ElementTree.parse(SRC / name)
-    for script in ("worker.py", "provision.py"):
+    for script in ("worker.py", "provision.py", "warmup.py"):
         compile((SRC / script).read_bytes(), script, "exec")
     target = DIST / (NAME + ".xpi")
     pack(target, [(s, SRC / s) for s in RUNTIME] + [(s, ROOT / s) for s in NOTICES])

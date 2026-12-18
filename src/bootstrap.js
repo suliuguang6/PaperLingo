@@ -333,7 +333,12 @@ async function preparePython(win,state,managed,report) {
         await run(["-c","import sys, pymupdf, httpx, joblib; assert sys.version_info[:3] == (3,12,16); from babeldoc.format.pdf.high_level import async_translate"],
             "无法加载排版引擎，请检查 Windows x64 运行库。");
         report("4/4  正在下载并校验字体和版面分析资源，首次可能需要几分钟…",92);
-        await run(["-c","from babeldoc.main import cli; cli()","--warmup"],"排版资源准备失败，请检查网络并重试。");
+        await IOUtils.writeUTF8(PathUtils.join(dir,"warmup.py"),await packaged(base+"warmup.py"));
+        await run(["warmup.py"],"排版资源准备失败，请检查网络并重试。已校验的资源将复用。",line=>{
+            const match=/^asset (\d+)\/(\d+)$/.exec(line);
+            if (match) report("4/4  正在准备字体和版面分析资源 · "+match[1]+" / "+match[2],
+                92+7*Number(match[1])/Number(match[2]));
+        });
         stillInstalling(state);
         state.committing=true;
         await IOUtils.writeUTF8(PathUtils.join(managed,"active-312.txt"),folder,

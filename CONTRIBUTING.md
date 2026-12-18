@@ -8,6 +8,7 @@
 | `src/panel.xhtml` | 翻译设置、进度和完成统计 |
 | `src/worker.py` | 本地推理、Codex、术语匹配和版面处理 |
 | `src/windows-312.lock` | 独立环境的 Windows x64 依赖下载地址和 SHA-256 |
+| `src/warmup.py` | 按 BabelDOC 清单下载并校验排版资源 |
 | `src/provision.py` | 运行库、模型下载、校验、续传和解压 |
 | `Install-Windows.cmd` | 调用环境准备脚本的 Windows 入口 |
 | `src/manifest.json` | 插件 ID、版本、Zotero 兼容范围 |
@@ -24,6 +25,8 @@ node --check src/bootstrap.js
 node tests/test_registry.js
 node tests/test_runtime.js
 python tests/test_provision.py
+# 安装完整依赖后可运行以下测试
+.\.venv\Scripts\python.exe tests/test_warmup.py
 .\.venv\Scripts\python.exe tests/test_models.py
 .\.venv\Scripts\python.exe tests/test_terms.py
 .\.venv\Scripts\python.exe tests/test_summary.py

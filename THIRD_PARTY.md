@@ -18,7 +18,7 @@ PaperLingo 的插件代码、项目脚本、配套图标和文档以 [AGPL-3.0-o
 
 ## 一键安装使用的外部文件
 
-点击「一键配置运行环境」时，从 [Astral 的 python-build-standalone 20261215](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 获取 CPython 3.12.16 的 Windows x64 独立发行包。许可与第三方声明见该发行包和 [CPython 许可说明](https://docs.python.org/3.12/license.html)。Python 压缩包的 SHA-256 固定在 [bootstrap.js](src/bootstrap.js) 中。依赖的 PyPI 下载地址及 SHA-256 见 [windows-312.lock](src/windows-312.lock)。字体与版面资源由 BabelDOC 准备。
+点击「一键配置运行环境」时，从 [Astral 的 python-build-standalone 20261215](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 获取 CPython 3.12.16 的 Windows x64 独立发行包。许可与第三方声明见该发行包和 [CPython 许可说明](https://docs.python.org/3.12/license.html)。Python 压缩包的 SHA-256 固定在 [bootstrap.js](src/bootstrap.js) 中。依赖的 PyPI 下载地址及 SHA-256 见 [windows-312.lock](src/windows-312.lock)。[排版资源准备脚本](src/warmup.py) 使用 BabelDOC 随包提供的 SHA3-256 清单，从 GitHub、Hugging Face、ModelScope 获取字体、字符映射和版面分析模型，从 OpenAI 公共存储获取分词表。下载时无需登录，不会发送论文。
 
 点击「下载并安装」后，程序按需获取下列上游文件。发行包不包含模型和第三方二进制文件。
 

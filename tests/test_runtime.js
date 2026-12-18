@@ -21,7 +21,10 @@ const steps = [];
 let failAt, badDownload, cancelAt, state;
 const sandbox = {
     Services:{env:{get:()=>"C:\\Windows"}}, PathUtils:{join}, base:"",
-    packaged:async file=>{assert.equal(file,"windows-312.lock");return lock;},
+    packaged:async file=>{
+        assert(["windows-312.lock","warmup.py"].includes(file));
+        return file==="windows-312.lock" ? lock : "warmup";
+    },
     exists:async path=>files.has(path),
     IOUtils:{
         readUTF8:async p=>files.get(p),
@@ -91,7 +94,7 @@ async function run(fail, cancel) {
     for (const flag of ["--require-hashes","--isolated","--no-index","--no-deps","--only-binary=:all:"])
         assert(steps[1].arguments.includes(flag));
     assert(steps[2].arguments.includes("check"));
-    assert(steps[4].arguments.includes("--warmup"));
+    assert(steps[4].arguments.includes("warmup.py"));
     const previous=new Map(files);
     for (const index of [1,2,3,4,5]) {
         await assert.rejects(run(index),/退出码/);
