@@ -59,6 +59,17 @@ dialog.compact{z-index:2147483646}
 #metrics>div{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:5px 0}
 #metrics>div+div{border-top:1px solid var(--rule)}
 #metrics dt{color:var(--quiet);font-size:13px}
+#quick{border-radius:10px;padding:1px 12px;background:var(--pale);margin-bottom:10px}
+#quick>summary{font-size:14px;font-weight:600}
+#quick small{white-space:normal;margin:6px 0 10px;overflow-wrap:anywhere}
+#quick .pathRow select{flex:1}
+#installModel{color:white;background:#106c63;border-color:#106c63}
+#installModel:hover{background:#07534d}
+#installModel:disabled{opacity:.55}
+#quick .check{display:flex;align-items:center;gap:7px;font-size:12px;margin-bottom:10px}
+.check input{width:15px;height:15px;margin:0}
+#quick summary{list-style-position:inside}
+#installDir{overflow:hidden;text-overflow:ellipsis;font-size:12px}
 #engine{font-weight:600;text-overflow:ellipsis}
 #which,#runInfo{overflow-wrap:anywhere}
 #management{border-block:1px solid var(--rule);padding:4px 0}
@@ -91,6 +102,23 @@ dialog.compact{z-index:2147483646}
 <label>翻译范围<select id="scope"><option value="1">仅首页 · 试译</option><option value="">整篇论文</option><option value="range">指定页码</option></select></label>
 </div>
 <input id="pages" hidden="hidden" placeholder="PDF 页码，例如 3 或 2-6" aria-label="指定页码"/>
+<details id="quick">
+<summary>一键安装本地模型</summary>
+<div class="pathRow">
+<select id="preset" aria-label="选择要安装的模型">
+<option value="hy18">轻量版 · 1.8B（推荐）</option>
+<option value="hy7">精翻版 · 7B</option>
+</select>
+<button id="installModel">下载并安装</button>
+</div>
+<small id="installInfo"></small>
+<details id="installOptions"><summary>安装位置与下载选项</summary>
+<div class="pathRow"><input id="installDir" aria-label="安装目录" readonly="readonly"/><button id="pickDir">更改目录</button></div>
+<label>模型下载源<select id="modelSource"><option value="official">Hugging Face（官方）</option><option value="mirror">HF-Mirror（第三方镜像）</option></select></label>
+<small>无法连接官方源时可切换镜像。两种来源都会校验文件。运行库来自 GitHub。</small>
+<label class="check"><input id="cpuOnly" type="checkbox"/>使用兼容模式，安装仅 CPU 运行库（影响所有本地模型）</label>
+</details>
+</details>
 <div class="modelBar">
 <button id="pickModel">＋ 导入 GGUF</button>
 <details id="management"><summary>本地模型管理<span id="modelCount"></span></summary>
@@ -114,7 +142,7 @@ dialog.compact{z-index:2147483646}
 <small id="termNote">当前 Zotero 配置下的所有文库、分类和论文共用。每行写一组“英文 = 中文”，中译英时自动反向匹配。删除行即可移除术语。</small>
 
 </details>
-<div class="hint" id="noModels" hidden="hidden"><strong>添加你的第一个本地模型</strong><br/>点击「导入 GGUF」，在「运行环境」中选择 Python 和 llama-server.exe，再点击「测试模型」。</div>
+<div class="hint" id="noModels" hidden="hidden"><strong>添加你的第一个本地模型</strong><br/>推荐直接点击「下载并安装」。已有其他模型可以选择「导入 GGUF」。</div>
 <div class="hint" id="localhint"><strong id="which"></strong><br/>在本机翻译，论文不会发送到云端。完成后释放模型，译文另存为新附件。</div>
 <div id="codexhint" hidden="hidden" class="hint"><strong>ChatGPT 登录 · 通过本机 Codex</strong><br/>翻译时会把选定页的文本和匹配到的术语发送给 OpenAI，使用账号的 Codex 额度。PDF 在本机排版并另存，原文保留。</div>
 </main>

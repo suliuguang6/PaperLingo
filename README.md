@@ -2,78 +2,56 @@
 
 # PaperLingo · Zotero 论文翻译
 
-在 Zotero 文库里选中一篇论文，用本地 GGUF 模型或 Codex 翻译，将译文另存为 PDF 附件。支持英译中、中译英、全局术语表和指定页码。可以选择左右对照、双语交替页或仅译文。
+在 Zotero 中右键点一篇论文，生成左右对照、双语交替页或仅译文 PDF。支持英译中、中译英、全局术语表和翻译耗时统计，原始 PDF 保留。
 
-**Windows x64 · Zotero 10.x · Python 3.12 · [AGPL-3.0-only](LICENSE)**
+**Windows x64 · Zotero 10.x · Python 3.12（64 位） · [AGPL-3.0-only](LICENSE)**
 
-[安装与试译](#安装与试译) · [模型和术语](docs/guide.md) · [故障排查](docs/guide.md#故障排查) · [开发与测试](CONTRIBUTING.md) · [版本记录](CHANGELOG.md)
+[首次安装 · Windows 快速安装包](https://github.com/suliuguang6/PaperLingo/releases/download/v2.5.0/PaperLingo-2.5.0-Windows.zip)　|　[已有环境 · 仅更新插件](https://github.com/suliuguang6/PaperLingo/releases/download/v2.5.0/PaperLingo-2.5.0.xpi)　|　[使用指南](docs/guide.md)　|　[故障排查](docs/guide.md#故障排查)
 
-## 先选择翻译方式
+## 第一次安装
 
-| | 本地 GGUF | Codex |
-|---|---|---|
-| 需要准备 | llama.cpp Windows 运行库和一个模型 | Windows 版 Codex 客户端，已用 ChatGPT 账号登录 |
-| 论文数据 | 在本机推理和排版，资源就绪后可离线使用 | 待译文本和匹配的术语发送给 OpenAI，使用账号额度 |
-| 硬件 | 可选择自动分配、优先 GPU 或仅 CPU | 无需在本机加载语言模型 |
-| 在插件中验证 | 点击「测试模型」 | 点击「检查登录」 |
+准备好 [Zotero](https://www.zotero.org/download/) 和 [Python 3.12（Windows 64 位）](https://www.python.org/downloads/release/python-31210/)。如果还没安装 Python，在下载页的 **Files** 中选择 **Windows installer (64-bit)**。已有 64 位 Python 3.12 的用户可以直接开始。
 
-两种模式都使用本机 Python 和 BabelDOC 解析、排版 PDF。XPI 不包含运行环境、权重或 API 密钥。当前不支持 macOS、Linux 或 Zotero 7–9。
+### 1. 双击安装脚本
 
-## 安装与试译
+下载上方 **Windows 快速安装包**，右键选择「全部解压」，打开 `PaperLingo` 文件夹，双击 **`Install-Windows.cmd`**。首次运行需要联网，安装依赖、下载字体和排版资源可能需要几分钟。看到「环境已准备好」后，打开同一文件夹里的 `dist`。
 
-### 1. 准备排版环境
+### 2. 把插件装进 Zotero
 
-**已有可用 PaperLingo 环境**的用户，直接在 GitHub 仓库的 **Releases** 中下载新版 `.xpi`，按第 2 步覆盖安装。无需解压 XPI，也无需卸载旧版本。
+在 Zotero 里点 **工具 → 插件 → 齿轮 → 从文件安装插件**，选中 `dist` 里的 **`PaperLingo-2.5.0.xpi`**。XPI 直接安装，无需解压。插件会识别第 1 步准备的环境。
 
-**首次安装**请先安装 [Zotero](https://www.zotero.org/download/) 和 [Python 3.12 x64](https://www.python.org/downloads/windows/)。在 Releases 中下载 `PaperLingo-版本号-source.zip` 并解压到长期保留的本地目录。也可以从仓库的 **Code → Download ZIP** 获取源码。
+### 3. 点「下载并安装」
 
-进入包含 `setup_env.py` 的文件夹，在该文件夹打开 PowerShell，运行
+选中文库里一份已下载的论文 PDF，右键 → **PaperLingo 论文翻译… → 一键安装本地模型**。保留默认的 **轻量版**，点 **下载并安装**。
 
-```powershell
-py -3.12 setup_env.py
-```
+| 选择 | 权重大小 | 适合谁 |
+|---|---:|---|
+| **轻量版 · 混元 1.8B** | 约 1.91 GB | 第一次使用、日常阅读或电脑内存有限 |
+| 精翻版 · 混元 7B | 约 4.62 GB | 内存充足，愿意多等一会儿比较复杂句译法 |
 
-如果系统没有 `py` 命令且已配置 Python 3.12，可运行 `python setup_env.py`。脚本会在当前项目内创建 `.venv`，联网安装依赖、预热字体和排版资源，并在 `dist` 目录生成 XPI。完成后会打印安装包和 Python 解释器的完整路径。请保留该文件夹。
+插件会准备推理程序（约 31 MB）、校验模型、填写路径并试译短句。**看到「试译成功」后，点「试译首页」即可生成第一份双语 PDF。** 想翻译全文时，回到原文，把「翻译范围」改为「整篇论文」。
 
-### 2. 安装插件
+> 想装到 D 盘？下载前展开「安装位置与下载选项」，点「更改目录」。中途取消后，选回同一模型和目录，重新点击安装即可尝试续传。遇到下载或硬件问题，请看[常见问题](docs/guide.md#故障排查)。
 
-1. 打开 Zotero，进入 **工具 → 插件 → 齿轮 → 从文件安装插件**，选择下载的或 `dist` 中的 `PaperLingo-版本号.xpi`。
-2. 在文库中选中已下载的原文 PDF，右键选择 **PaperLingo 论文翻译…**。也可在「工具」菜单中找到同名命令。
-3. 展开 **运行环境**，选择第 1 步生成的 `.venv\Scripts\python.exe`。已有环境可选择对应的解释器。
+## 从旧版升级
 
-### 3. 选择模型
+已有可用翻译环境的用户只需下载 [XPI 安装包](https://github.com/suliuguang6/PaperLingo/releases/download/v2.5.0/PaperLingo-2.5.0.xpi)，从 Zotero 插件管理器覆盖安装。已有模型、术语和环境设置会保留。可以直接翻译，或展开「一键安装本地模型」添加另一款模型。
 
-**本地 GGUF**
+## 还有哪些选择？
 
-1. 从 [llama.cpp 发布页](https://github.com/ggml-org/llama.cpp/releases/tag/b13364) 下载与硬件匹配的 Windows x64 运行库，解压后保留配套 DLL。在「运行环境」中选择 `llama-server.exe`。开发时使用 b13364。
-2. 准备适合中英文翻译的 GGUF 文本模型，例如 [Hy-MT2 1.8B](https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF) 或 [Hy-MT2 7B](https://huggingface.co/tencent/Hy-MT2-7B-GGUF)。请核对模型授权与内存需求。
-3. 点击 **＋ 导入 GGUF**，在「翻译方式」中选中模型，点击 **测试模型**。可以一次导入多个文件。插件只记录路径，不复制权重。
+- **自己的模型**　点击「＋ 导入 GGUF」添加适合中英文翻译的文本模型。已有推理程序的用户可在「运行环境」中指定 `llama-server.exe`。也可使用一键安装准备的运行库。
+- **Codex**　完成第 1、2 步后，使用 Windows 版 Codex 登录 ChatGPT 账号。在插件中选择「Codex · 自动」，点「检查登录」。无需下载本地语言模型。
+- **专业术语**　在「全局术语偏好」中每行输入一组，例如 `thermal conductivity = 导热系数`。所有文库共用，支持反向匹配。
+- **阅读和校对**　指定 `2-6` 可只翻译第 2 至第 6 页。完成面板显示总耗时、平均每页耗时、模型调用耗时、页数、去重段落和批次。
 
-**Codex**
+## 数据和使用限制
 
-跳过 llama.cpp 和模型下载。在 Windows 版 Codex 中完成 ChatGPT 账号登录，回到插件，在「翻译方式」中选 **Codex · 自动 → 检查登录**。仅在允许向外部服务提交论文内容时使用此模式。
+安装时需要联网获取依赖、排版资源和所选模型。资源就绪后本地模式可以离线运行，论文在本机翻译和排版，失败时不会自动转发云端。Codex 模式会将待译文本和相关术语发送给 OpenAI 并使用账号额度。请确认文档可提交给相应服务。译文附件遵循 Zotero 的同步设置。
 
-### 4. 试译一页
+当前支持 Windows x64 与 Zotero 10.x。扫描件请先 OCR。复杂公式、表格、跨页文字可能遗漏或错位，引用前请核对原文。模型和运行程序由上游提供，下载前请核对[组件来源与许可](THIRD_PARTY.md)。
 
-选择 **仅首页 · 试译** 和 **左右对照**，点击「试译首页」。完成后点击「打开译文」，检查段落、公式和专业词汇。原 PDF 保留，译文作为新附件保存。要翻译全文，请重新选中原文，将范围改为「整篇论文」。
+## 开源与致谢
 
-> 本地模型测试只翻译短句。成功生成首页 PDF 才能同时验证模型、字体和排版环境。
+PaperLingo 采用 [GNU AGPL v3，仅第 3 版](LICENSE)，按现状提供，不附带担保。项目使用 [BabelDOC](https://github.com/funstory-ai/BabelDOC) 进行排版，通过 [llama.cpp](https://github.com/ggml-org/llama.cpp) 运行本地模型，工作流受到 [zotero-pdf2zh](https://github.com/guaguastandup/zotero-pdf2zh) 启发。
 
-## 日常使用
-
-- **统一术语**　在「全局术语偏好」每行填写一组，例如 `thermal conductivity = 导热系数`。保存后当前 Zotero 配置的所有文库共用，支持反向匹配。
-- **只翻一部分**　指定页码 `2-6` 会处理 PDF 的第 2 至第 6 页。扫描件请先做 OCR。
-- **查看统计**　右下角显示总耗时、平均每页耗时、模型调用耗时、处理页数、去重段落和批次。
-- **更换模型**　展开「本地模型管理」修改名称或设备。移除条目不会删除模型文件。
-
-## 隐私与限制
-
-本地模式启动临时的本机回环服务，结束后停止。失败时不会自动切换到云端。Zotero 附件同步由用户自己的 Zotero 设置决定。设置和术语以本机偏好保存，请勿在术语中填写密钥。对模型、运行程序和论文文件，请使用可信来源。
-
-复杂公式、表格、跨页文字可能遗漏或错位。正式引用前请对照原文核实。遇到问题请先阅读[使用指南](docs/guide.md)，反馈时请移除个人路径、账号信息和论文原文。
-
-## 许可与致谢
-
-PaperLingo 以 [GNU AGPL v3，仅第 3 版](LICENSE) 发布，按现状提供，不附带担保。项目使用 [BabelDOC](https://github.com/funstory-ai/BabelDOC) 排版，本地推理由 [llama.cpp](https://github.com/ggml-org/llama.cpp) 提供。工作流受到 [zotero-pdf2zh](https://github.com/guaguastandup/zotero-pdf2zh) 启发。第三方软件和模型各有授权，详见[第三方说明](THIRD_PARTY.md)。
-
-[参与开发](CONTRIBUTING.md) · [构建与发布](docs/releasing.md)
+[版本记录](CHANGELOG.md) · [开发与测试](CONTRIBUTING.md) · [构建与发布](docs/releasing.md) · [反馈问题](https://github.com/suliuguang6/PaperLingo/issues)

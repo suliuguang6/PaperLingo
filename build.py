@@ -11,12 +11,12 @@ SRC = ROOT / "src"
 DIST = ROOT / "dist"
 VERSION = json.loads((SRC / "manifest.json").read_text(encoding="utf-8"))["version"]
 NAME = "PaperLingo-" + VERSION
-RUNTIME = ("manifest.json", "bootstrap.js", "worker.py", "panel.xhtml", "book.svg")
+RUNTIME = ("manifest.json", "bootstrap.js", "worker.py", "panel.xhtml", "book.svg", "provision.py")
 NOTICES = ("LICENSE", "THIRD_PARTY.md")
 SOURCES = (
     *("src/" + s for s in RUNTIME), *NOTICES,
     "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "docs/guide.md", "docs/releasing.md",
-    "requirements.txt", "constraints.txt", "build.py", "setup_env.py", ".gitignore", ".gitattributes",
+    "Install-Windows.cmd", "tests/test_provision.py", "requirements.txt", "constraints.txt", "build.py", "setup_env.py", ".gitignore", ".gitattributes",
     ".github/workflows/check.yml", "tests/test_models.py", "tests/test_registry.js",
     "tests/test_summary.py", "tests/test_terms.py", "tests/test_release.py",
 )
@@ -27,6 +27,8 @@ def pack(target, entries):
         for name, path in entries:
             # Normalize checkout newlines and metadata for reproducible builds.
             data = path.read_bytes().replace(b"\r\n", b"\n")
+            if name.endswith(".cmd"):
+                data = data.replace(b"\n", b"\r\n")
             info = ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
             info.create_system = 3
             info.external_attr = 0o100644 << 16
@@ -41,7 +43,8 @@ def build_xpi():
     DIST.mkdir(exist_ok=True)
     for name in ("panel.xhtml", "book.svg"):
         ElementTree.parse(SRC / name)
-    compile((SRC / "worker.py").read_bytes(), "worker.py", "exec")
+    for script in ("worker.py", "provision.py"):
+        compile((SRC / script).read_bytes(), script, "exec")
     target = DIST / (NAME + ".xpi")
     pack(target, [(s, SRC / s) for s in RUNTIME] + [(s, ROOT / s) for s in NOTICES])
     return target
@@ -49,7 +52,7 @@ def build_xpi():
 
 def build():
     xpi = build_xpi()
-    source = DIST / (NAME + "-source.zip")
+    source = DIST / (NAME + "-Windows.zip")
     pack(source, [(f"PaperLingo/{s}", ROOT / s) for s in SOURCES])
     (DIST / "SHA256SUMS.txt").write_text(
         "".join(f"{sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in (xpi, source)),

@@ -16,10 +16,16 @@ def main():
             stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="在项目内准备 PaperLingo 的独立 Python 环境和 XPI。")
     parser.add_argument("--skip-warmup", action="store_true", help="仅在已缓存排版资源时跳过预热")
+    parser.add_argument("--quick", action="store_true", help="把环境放在插件可识别的当前用户专用目录")
     args = parser.parse_args()
     if sys.platform != "win32" or sys.maxsize < 2**32 or sys.version_info[:2] != (3, 12):
         raise SystemExit("请在 Windows x64 上使用 Python 3.12（64 位）运行。")
     env_dir = ROOT / ".venv"
+    if args.quick:
+        local = Path(os.environ.get("LOCALAPPDATA", ""))
+        if not local.is_absolute():
+            raise SystemExit("无法定位本地应用目录，请使用手动安装方式。")
+        env_dir = local / "PaperLingo" / "python312"
     python = env_dir / "Scripts/python.exe"
     env = dict(os.environ, PYTHONUTF8="1", PIP_DISABLE_PIP_VERSION_CHECK="1")
 
@@ -41,6 +47,11 @@ def main():
         print("正在下载并校验排版资源…", flush=True)
         run(env_dir / "Scripts/babeldoc.exe", "--warmup")
     xpi = build_xpi()
+    if args.quick:
+        (env_dir / "paperlingo.ready").write_text("PaperLingo 3.12", encoding="utf-8")
+        print(f"\n环境已准备好。打开 Zotero → 工具 → 插件 → 齿轮 → 从文件安装插件。"
+              f"\n请选择 {xpi}\n右键论文 PDF → PaperLingo 论文翻译 → 下载并安装。无需填写运行路径。")
+        return
     print(f"\n请在 Zotero 中安装 {xpi}\n在「运行环境」中选择 {python}\n请保留此目录。")
 
 

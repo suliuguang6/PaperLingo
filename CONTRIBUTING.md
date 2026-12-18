@@ -7,6 +7,8 @@
 | `src/bootstrap.js` | Zotero 菜单、偏好、模型列表、子进程与附件 |
 | `src/panel.xhtml` | 翻译设置、进度和完成统计 |
 | `src/worker.py` | 本地推理、Codex、术语匹配和版面处理 |
+| `src/provision.py` | 运行库、模型下载、校验、续传和解压 |
+| `Install-Windows.cmd` | 调用环境准备脚本的 Windows 入口 |
 | `src/manifest.json` | 插件 ID、版本、Zotero 兼容范围 |
 | `setup_env.py` | 创建独立环境，安装运行依赖，预热排版资源 |
 | `requirements.txt` 和 `constraints.txt` | 直接依赖与 Windows x64 测试环境中的间接依赖版本 |
@@ -19,6 +21,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install PyMuPDF==1.25.2
 node --check src/bootstrap.js
 node tests/test_registry.js
+python tests/test_provision.py
 .\.venv\Scripts\python.exe tests/test_models.py
 .\.venv\Scripts\python.exe tests/test_terms.py
 .\.venv\Scripts\python.exe tests/test_summary.py

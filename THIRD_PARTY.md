@@ -15,3 +15,11 @@ PaperLingo 的插件代码、项目脚本、配套图标和文档以 [AGPL-3.0-o
 模型、字体和排版资源由各自的提供者授权。README 中列出的模型只是可选示例。若将这些资源与插件一起再分发，请逐项核实对应版本的授权、署名和再分发条件。Python 间接依赖可在已安装环境中通过 `python -m pip list` 查看。
 
 本项目的 Zotero 论文翻译工作流受到 [guaguastandup/zotero-pdf2zh](https://github.com/guaguastandup/zotero-pdf2zh) 启发。PaperLingo 是独立项目。
+
+## 一键安装使用的外部文件
+
+点击「下载并安装」后，程序按需获取下列上游文件。发行包不包含模型和第三方二进制文件。
+
+- [llama.cpp b13364](https://github.com/ggml-org/llama.cpp/releases/tag/b13364) 的 Windows x64 Vulkan 或 CPU 压缩包。
+- 腾讯混元 [Hy-MT2-1.8B-Q8_0.gguf](https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/blob/main/Hy-MT2-1.8B-Q8_0.gguf) 与 [Hy-MT2-7B-Q4_K_M.gguf](https://huggingface.co/tencent/Hy-MT2-7B-GGUF/blob/main/Hy-MT2-7B-Q4_K_M.gguf)，这两个模型仓库标注为 Apache-2.0。
+- 默认模型下载源为 Hugging Face。用户可主动选择 [HF-Mirror](https://hf-mirror.com/) 第三方镜像。下载会向相应服务发出网络请求。两种来源均按 [provision.py](src/provision.py) 中固定的上游文件大小和 SHA-256 校验。

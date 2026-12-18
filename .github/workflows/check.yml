@@ -25,6 +25,7 @@ jobs:
       - run: .\.venv\Scripts\python.exe tests/test_terms.py
       - run: .\.venv\Scripts\python.exe tests/test_summary.py
       - run: python build.py
+      - run: python tests/test_provision.py
       - run: python tests/test_release.py
       - uses: actions/upload-artifact@v7
         with:

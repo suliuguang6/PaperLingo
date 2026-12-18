@@ -64,7 +64,7 @@ async function invoke(state, job, python, dir, onProgress) {
     if (!validPath(python) || !/\\python\.exe$/i.test(python) || !PathUtils.isAbsolute(python) || !(await IOUtils.exists(python))) {
         throw Error("请指定本机 python.exe，展开“运行环境”检查路径。");
     }
-    const script = await packaged(base + "worker.py");
+    const script = await packaged(base + (job.install ? "provision.py" : "worker.py"));
     const home = PathUtils.parent(python);
     const path = [home, PathUtils.join(home, "Library", "bin"), PathUtils.join(home,"Scripts"),
         Services.env.get("PATH")].join(";");
@@ -214,6 +214,15 @@ async function showPanel(win) {
             }
         }
     }
+    const appData = Services.env.get("LOCALAPPDATA");
+    const managed = validPath(appData) ? PathUtils.join(appData,"PaperLingo") : "";
+    let autoPython = "";
+    if (managed) {
+        const env = PathUtils.join(managed,"python312");
+        const exe = PathUtils.join(env,"Scripts","python.exe");
+        if (await exists(PathUtils.join(env,"paperlingo.ready")) &&
+            await exists(PathUtils.join(env,"pyvenv.cfg")) && await exists(exe)) autoPython = exe;
+    }
     if (current) return;
     const doc = win.document;
     const host = doc.createElementNS(NS,"div");
@@ -276,7 +285,7 @@ async function showPanel(win) {
     }
     for (const key of ["python","server"]) {
         const field = el(key);
-        field.value = getPref(key);
+        field.value = getPref(key) || (key==="python" ? autoPython : "");
         field.onchange = () => {
             field.value = normalizePath(field.value);
             Services.prefs.setStringPref(setting(key),field.value);
@@ -305,6 +314,7 @@ async function showPanel(win) {
         const model = selected();
         const cloud = engine.value==="codex";
         const empty = !model && !cloud;
+        el("installModel").disabled = state.busy || adding;
         el("go").disabled = empty || adding;
         el("test").disabled = empty || adding;
         el("test").hidden = state.busy || !el("open").hidden;
@@ -409,6 +419,101 @@ async function showPanel(win) {
     };
 
 
+    const installDir = el("installDir");
+    installDir.value = getPref("installRoot") || (managed ? PathUtils.join(managed,"local") : "");
+    installDir.title = installDir.value;
+    el("quick").open = !models.length && engine.value!=="codex";
+    el("pickDir").onclick = async () => {
+        try {
+            const {FilePicker} = ChromeUtils.importESModule("chrome://zotero/content/modules/filePicker.mjs");
+            const picker = new FilePicker();
+            picker.init(win,"选择安装位置，将在此创建 PaperLingo 子目录",picker.modeGetFolder);
+            if (await picker.show() !== picker.returnOK || current!==state) return;
+            const root = PathUtils.join(picker.file,"PaperLingo");
+            if (!validPath(root)) throw Error("请选择本地磁盘。");
+            installDir.value = installDir.title = root;
+        } catch (e) { status(e.message,true); }
+    };
+    el("preset").onchange = () => {
+        el("installInfo").textContent = (el("preset").value==="hy18"
+            ? "混元 1.8B · 约 1.91 GB，适合日常阅读。"
+            : "混元 7B · 约 4.62 GB，建议内存充足时选用。")
+            + "自动配置运行库（约 31 MB）并试译。已有文件会优先复用。";
+    };
+    el("preset").onchange();
+    el("installModel").onclick = async () => {
+        if (state.busy || adding) return;
+        const python = normalizePath(el("python").value);
+        if (!validPath(python) || !/\\python\.exe$/i.test(python)) {
+            el("environment").open=true;
+            status("请先双击源码包中的 Install-Windows.cmd，完成后重新打开面板。已有环境可直接选择 python.exe。",true);
+            return;
+        }
+        const root = installDir.value;
+        if (!validPath(root)) {
+            el("installOptions").open=true;
+            status("请先选择安装位置。",true);
+            return;
+        }
+        const preset = el("preset").value;
+        const name = preset==="hy18" ? "混元 1.8B" : "混元 7B";
+        const cpu = el("cpuOnly").checked;
+        const job = {install:true, root, preset, cpu, mirror:el("modelSource").value==="mirror",
+            known:models.map(m=>m.path), server:normalizePath(el("server").value)};
+        let dir, testing=false;
+        state.cancelled=false;
+        state.installing=true;
+        try {
+            Services.prefs.setStringPref(setting("installRoot"),root);
+            mode(true);
+            status("正在检查已有模型和运行环境…");
+            el("bar").removeAttribute("value");
+            dir = await IOUtils.createUniqueDirectory(PathUtils.tempDir,"PaperLingoSetup");
+            const asset = await invoke(state,job,python,dir,ev=>{
+                if (state.cancelled) return;
+                if (Number.isFinite(ev.progress)) el("bar").value=ev.progress;
+                else el("bar").removeAttribute("value");
+                status(ev.label);
+            });
+            if (state.cancelled) return;
+            await checkModel(asset.path);
+            const old = models.find(m=>pathKey(m.path)===pathKey(asset.path));
+            const model = old ? {...old} : {
+                id:"gguf-"+win.crypto.randomUUID(), name:uniqueName(models,name),
+                path:asset.path,device:"auto"
+            };
+            if (cpu) model.device="cpu";
+            testing=true;
+            el("bar").removeAttribute("value");
+            status("文件已就绪，正在试译短句…");
+            const result = await invoke(state,{engine:"local",test:true,model,server:asset.server,
+                    lang:"zh",terms:""},python,dir,ev=>{
+                if (!state.cancelled) status("正在试译 · "+ev.label);
+            });
+            if (state.cancelled || current!==state) return;
+            el("server").value=asset.server;
+            el("server").onchange();
+            el("python").onchange();
+            commit(old ? models.map(m=>m===old ? model : m) : [...models,model],model.id);
+            el("quick").open=false;
+            status(model.name+" 已就绪，试译成功 · "+result.sample+" 现在可试译首页。");
+        } catch (e) {
+            if (!state.cancelled) {
+                status(e.message+(testing ? " 文件已保留，可在下载选项中尝试兼容模式。" : ""),true);
+                if (testing) el("installOptions").open=true;
+            }
+        } finally {
+            if (dir) {
+                try { await IOUtils.remove(dir,{recursive:true}); } catch {}
+            }
+            if (current===state) {
+                if (state.cancelled) status("安装已取消。再次安装可继续下载。");
+                state.installing=false;
+                mode(false);
+            }
+        }
+    };
+
     function showSummary(job, result, layout, elapsed) {
         const direction = job.lang === "zh" ? "英译中" : "中译英";
         const scope = job.pages ? "第 " + job.pages.replace("-", "–") + " 页" : "全文";
@@ -424,13 +529,13 @@ async function showPanel(win) {
 
     function mode(busy, completed=false) {
         state.busy = busy;
-        el("heading").textContent = completed ? "翻译完成，译文已保存" : "PaperLingo 论文翻译";
+        el("heading").textContent = state.installing ? "正在安装本地模型" : completed ? "翻译完成，译文已保存" : "PaperLingo 论文翻译";
         el("summary").hidden = !completed;
         el("meter").hidden = !busy;
         el("open").hidden = !completed;
         for (let id of ["setup","go","test"]) el(id).hidden = busy || completed;
         syncEngine();
-        el("stop").textContent = busy ? "取消任务" : "关闭";
+        el("stop").textContent = busy ? (state.installing ? "取消安装" : "取消任务") : "关闭";
         el("stop").disabled = false;
         if (panel.open) panel.close();
         panel.classList.toggle("compact",busy || completed);

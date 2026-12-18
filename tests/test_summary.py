@@ -14,7 +14,7 @@ sys.path.insert(0, str(src))
 import worker
 
 panel = ElementTree.parse(src / "panel.xhtml")
-for field in ("engine","pickModel","management","device","server","python","addPath"):
+for field in ("engine","pickModel","management","device","server","python","addPath","installModel","installDir","modelSource","cpuOnly","preset"):
     assert panel.find(f".//*[@id='{field}']") is not None
 assert panel.find(".//*[@id='summary']").get("hidden") == "hidden"
 try:
