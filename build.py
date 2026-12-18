@@ -15,7 +15,7 @@ RUNTIME = ("manifest.json", "bootstrap.js", "worker.py", "panel.xhtml", "book.sv
 NOTICES = ("LICENSE", "THIRD_PARTY.md")
 SOURCES = (
     *("src/" + s for s in RUNTIME), *NOTICES,
-    "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "docs/guide.md", "docs/releasing.md",
+    "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "docs/guide.md",
     "Install-Windows.cmd", "tests/test_provision.py", "requirements.txt", "constraints.txt", "build.py", "setup_env.py", ".gitignore", ".gitattributes",
     ".github/workflows/check.yml", "tests/test_models.py", "tests/test_registry.js",
     "tests/test_summary.py", "tests/test_terms.py", "tests/test_release.py",

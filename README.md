@@ -54,4 +54,4 @@
 
 PaperLingo 采用 [GNU AGPL v3，仅第 3 版](LICENSE)，按现状提供，不附带担保。项目使用 [BabelDOC](https://github.com/funstory-ai/BabelDOC) 进行排版，通过 [llama.cpp](https://github.com/ggml-org/llama.cpp) 运行本地模型，工作流受到 [zotero-pdf2zh](https://github.com/guaguastandup/zotero-pdf2zh) 启发。
 
-[版本记录](CHANGELOG.md) · [开发与测试](CONTRIBUTING.md) · [构建与发布](docs/releasing.md) · [反馈问题](https://github.com/suliuguang6/PaperLingo/issues)
+[版本记录](CHANGELOG.md) · [开发与测试](CONTRIBUTING.md) · [反馈问题](https://github.com/suliuguang6/PaperLingo/issues)
