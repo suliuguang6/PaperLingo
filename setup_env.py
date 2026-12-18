@@ -10,6 +10,10 @@ from build import ROOT, build_xpi
 
 
 def main():
+    # Redirected output on Windows can default to a non-Unicode code page.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="在项目内准备 PaperLingo 的独立 Python 环境和 XPI。")
     parser.add_argument("--skip-warmup", action="store_true", help="仅在已缓存排版资源时跳过预热")
     args = parser.parse_args()
