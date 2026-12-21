@@ -2,6 +2,7 @@
 """Run from a source checkout after python build.py."""
 from hashlib import sha256
 from pathlib import Path
+import json
 import re
 import sys
 from zipfile import ZipFile
@@ -32,6 +33,12 @@ with ZipFile(xpi) as plugin, ZipFile(src) as code:
     launcher = code.read("PaperLingo/Install-Windows.cmd")
     assert b"setup_env.py --quick" in launcher and b"\r\n" in launcher
     assert b"provision.py" in plugin.read("bootstrap.js")
+    assert VERSION in plugin.read("settings.xhtml").decode("utf-8")
+    assert all(name.encode() in plugin.read("bootstrap.js")
+               for name in ("models.json","panel.xhtml","settings.xhtml"))
+    catalog = json.loads(plugin.read("models.json"))
+    assert catalog["mt3-18"]["size"] == 1908528448
+    assert catalog["mt3-7"]["size"] == 5145531232
     assert b"GNU AFFERO GENERAL PUBLIC LICENSE" in plugin.read("LICENSE")
     assert b"testPanel" not in plugin.read("bootstrap.js")
     assert b"codex.exe" in plugin.read("worker.py")

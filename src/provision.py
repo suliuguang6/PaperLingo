@@ -28,14 +28,25 @@ class Asset(NamedTuple):
     url: str
 
 
-MODELS = {
-    "hy18": Asset("Hy-MT2-1.8B-Q8_0.gguf", 1908528192,
-                  "5c3fe0b1408a5ceb0143184ef247b11b579c525f4b02b060e6c851bb76fef1a4",
-                  "https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/resolve/main/Hy-MT2-1.8B-Q8_0.gguf"),
-    "hy7": Asset("Hy-MT2-7B-Q4_K_M.gguf", 4624648896,
-                 "9f96256500f3fc1ab4d64336b58f52a949a95ad7516b0c229476eef782f9f77b",
-                 "https://huggingface.co/tencent/Hy-MT2-7B-GGUF/resolve/main/Hy-MT2-7B-Q4_K_M.gguf"),
-}
+# The plugin copies its bundled catalog to the private setup directory.
+def load_catalog():
+    folder = Path(__file__).parent if "__file__" in globals() else Path.cwd()
+    catalog = json.loads((folder / "models.json").read_text(encoding="utf-8"))
+    models = {}
+    for key, entry in catalog.items():
+        repo, quant = entry["repo"], entry["quant"]
+        if not (re.fullmatch(r"Hy-MT[23]-(1[.]8|7)B", repo)
+                and re.fullmatch(r"Q8_0|Q4_K_M", quant)
+                and re.fullmatch("[0-9a-f]{64}", entry["sha256"])
+                and isinstance(entry["size"], int) and entry["size"] > 0):
+            raise SetupError("模型清单无效。")
+        filename = f"{repo}-{quant}.gguf"
+        url = f"https://huggingface.co/tencent/{repo}-GGUF/resolve/main/{filename}"
+        models[key] = Asset(filename, entry["size"], entry["sha256"], url)
+    return models
+
+
+MODELS = load_catalog()
 BUILD = "b13364"
 RUNTIMES = {}
 for backend, size, digest in (
@@ -79,7 +90,7 @@ def require_space(root, needed):
 
 def receive(asset, partial, label, opener):
     offset = partial.stat().st_size if partial.exists() else 0
-    headers = {"User-Agent":"PaperLingo/2.5", "Accept-Encoding":"identity"}
+    headers = {"User-Agent":"PaperLingo/3.0", "Accept-Encoding":"identity"}
     if offset:
         headers["Range"] = f"bytes={offset}-"
     req = Request(asset.url, headers=headers)

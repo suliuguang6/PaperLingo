@@ -6,6 +6,8 @@
 | --- | --- |
 | `src/bootstrap.js` | Zotero 菜单、偏好、模型列表、子进程与附件 |
 | `src/panel.xhtml` | 翻译设置、进度和完成统计 |
+| `src/settings.xhtml` | 模型管理、运行环境、全局术语表和常规设置 |
+| `src/models.json` | 模型显示名称、上游仓库、量化方式、文件大小和 SHA-256 |
 | `src/worker.py` | 本地推理、Codex、术语匹配和版面处理 |
 | `src/windows-312.lock` | 独立环境的 Windows x64 依赖下载地址和 SHA-256 |
 | `src/warmup.py` | 按 BabelDOC 清单下载并校验排版资源 |

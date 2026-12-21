@@ -1,0 +1,50 @@
+{
+  "mt3-18": {
+    "name": "混元 MT3 1.8B",
+    "note": "日常阅读 · 推荐",
+    "repo": "Hy-MT3-1.8B",
+    "quant": "Q8_0",
+    "size": 1908528448,
+    "sha256": "03e246991a57d31fe01ac203331e032eabd327ffd0098e570411b811f6119af8"
+  },
+  "mt3-7": {
+    "name": "混元 MT3 7B",
+    "note": "精翻 · 需要更多内存",
+    "repo": "Hy-MT3-7B",
+    "quant": "Q4_K_M",
+    "size": 5145531232,
+    "sha256": "e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9"
+  },
+  "mt3-small": {
+    "name": "混元 MT3 1.8B Q4",
+    "note": "节省空间",
+    "repo": "Hy-MT3-1.8B",
+    "quant": "Q4_K_M",
+    "size": 1348432160,
+    "sha256": "bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942"
+  },
+  "mt3-large": {
+    "name": "混元 MT3 7B Q8",
+    "note": "高内存设备",
+    "repo": "Hy-MT3-7B",
+    "quant": "Q8_0",
+    "size": 8725748608,
+    "sha256": "f116ef733c802630375183ba5f6c8f92506f2d354ed708f5b2b9efb7cf621849"
+  },
+  "hy18": {
+    "name": "混元 MT2 1.8B",
+    "note": "旧版",
+    "repo": "Hy-MT2-1.8B",
+    "quant": "Q8_0",
+    "size": 1908528192,
+    "sha256": "5c3fe0b1408a5ceb0143184ef247b11b579c525f4b02b060e6c851bb76fef1a4"
+  },
+  "hy7": {
+    "name": "混元 MT2 7B",
+    "note": "旧版",
+    "repo": "Hy-MT2-7B",
+    "quant": "Q4_K_M",
+    "size": 4624648896,
+    "sha256": "9f96256500f3fc1ab4d64336b58f52a949a95ad7516b0c229476eef782f9f77b"
+  }
+}

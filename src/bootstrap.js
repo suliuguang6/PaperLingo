@@ -26,11 +26,11 @@ function startup({ id, rootURI }) {
             menus: [{
                 menuType: "menuitem", icon: base + "book.svg",
                 onShowing(_e, ctx) {
-                    ctx.menuElem.setAttribute("label", "PaperLingo 论文翻译…");
+                    ctx.menuElem.setAttribute("label", key==="tools" ? "PaperLingo 设置…" : "PaperLingo 论文翻译…");
                 },
                 onCommand(e) {
                     const win = e.target.ownerDocument.defaultView;
-                    showPanel(win).catch(err => Services.prompt.alert(win, "PaperLingo 论文翻译", err.message));
+                    showPanel(win,key==="tools").catch(err => Services.prompt.alert(win, "PaperLingo 论文翻译", err.message));
                 }
             }]
         });
@@ -354,13 +354,15 @@ async function preparePython(win,state,managed,report) {
 }
 
 
-async function showPanel(win) {
+async function showPanel(win, settingsOnly=false) {
     if (current) {
         current.panel.focus();
         return;
     }
-    const source = await selectedPDF(win);
-    const markup = await packaged(base + "panel.xhtml");
+    const source = settingsOnly ? null : await selectedPDF(win);
+    const [markup, settingsMarkup, catalogJSON] = await Promise.all(
+        ["panel.xhtml","settings.xhtml","models.json"].map(name => packaged(base + name)));
+    const catalog = JSON.parse(catalogJSON);
     // Only migrate paths used by a previous installation. Never guess program
     // locations on a new user's machine.
     const upgrading = !!Services.prefs.getStringPref(setting("engineV2"),"") &&
@@ -385,6 +387,8 @@ async function showPanel(win) {
     root.appendChild(doc.importNode(parsed.documentElement,true));
     const el = id => root.getElementById(id);
     const panel = el("panel");
+    const settingsDoc = new DOMParser().parseFromString(settingsMarkup, "application/xml");
+    panel.insertBefore(doc.importNode(settingsDoc.documentElement,true),el("summary"));
     // Keep terminology independent of the item, collection, library and engine.
     const termKey = "extensions.zotero." + PREFIX + "globalTerms";
     const terms = el("terms");
@@ -406,6 +410,7 @@ async function showPanel(win) {
         const lines = text.split(/\r?\n/).filter(line => line.trim());
         const valid = lines.filter(line => /^\s*[^=＝→\s].*?(?:=|＝|→|翻译成)\s*\S/.test(line)).length;
         el("termsCount").textContent = valid ? " · " + valid + " 条" : "";
+        el("termBadge").textContent = valid ? "("+valid+")" : "";
         info.className = valid === lines.length ? "" : "invalid";
         info.textContent = valid === lines.length
             ? (lines.length ? "已自动保存" : "输入后自动保存")
@@ -427,16 +432,22 @@ async function showPanel(win) {
     }
     win.addEventListener("unload",dispose,{once:true});
     el("icon").src = base + "book.svg";
-    el("filename").textContent = PathUtils.filename(source.file);
-    el("filename").title = source.file;
+    el("filename").textContent = source ? PathUtils.filename(source.file) : "模型与翻译偏好 · 自动保存";
+    el("filename").title = source?.file || "";
     const engine = el("engine");
     const selected = () => models.find(m => m.id===engine.value);
     const local = () => selected()?.name;
     const engineKey = setting("engineV2");
     const getPref = key => Services.prefs.getStringPref(setting(key),"");
+    for (const key of ["useTerms","skipRefs","autoOpen"]) {
+        const field = el(key);
+        field.checked = Services.prefs.getBoolPref(setting(key),key!=="autoOpen");
+        field.onchange = () => Services.prefs.setBoolPref(setting(key),field.checked);
+    }
     for (const [key, fallback] of [["lang","zh"],["layout","dual"]]) {
         el(key).value = getPref(key) || fallback;
         if (!el(key).value) el(key).value = fallback;
+        el(key).onchange = () => Services.prefs.setStringPref(setting(key),el(key).value);
     }
     for (const key of ["python","server"]) {
         const field = el(key);
@@ -467,12 +478,38 @@ async function showPanel(win) {
     }
     el("scope").onchange = () => {
         el("pages").hidden = el("scope").value !== "range";
-        el("go").textContent = el("scope").value === "1" ? "试译首页" : "开始翻译";
+        if (!el("pages").hidden) el("pages").focus();
     };
     function status(msg, bad=false) {
         el("status").textContent = msg;
         el("status").className = bad ? "bad" : "";
     }
+    const categories = ["Models","Runtime","Terms","General"];
+    let inSettings = settingsOnly;
+    let category = "Models";
+    function showCategory(next) {
+        category = next;
+        for (const name of categories) {
+            el("section"+name).hidden = name!==next;
+            el("tab"+name).setAttribute("aria-pressed",String(name===next));
+        }
+        if (next==="Runtime") el("environment").open = true;
+        panel.scrollTop = 0;
+        syncEngine();
+    }
+    for (const name of categories) {
+        el("tab"+name).onclick = () => { status(""); showCategory(name); };
+    }
+    function changeView(settings) {
+        if (state.busy || adding) return;
+        inSettings = settings;
+        status("");
+        mode(false);
+        if (settings) showCategory("Models");
+        else el("lang").focus();
+    }
+    el("settingsButton").onclick = () => changeView(true);
+    el("back").onclick = () => changeView(false);
     function syncEngine() {
         const model = selected();
         const cloud = engine.value==="codex";
@@ -480,8 +517,12 @@ async function showPanel(win) {
         el("setupPython").disabled = el("switchRuntime").disabled = state.busy || adding;
         el("installModel").disabled = state.busy || adding || !el("python").value;
         el("go").disabled = empty || adding || !el("python").value;
-        el("test").disabled = el("go").disabled;
-        el("test").hidden = state.busy || !el("open").hidden;
+        el("trial").disabled = el("test").disabled = el("go").disabled;
+        el("back").disabled = adding;
+        el("setupHint").hidden = !!el("python").value && !empty && (!model || !!el("server").value);
+        el("setupHint").textContent = !el("python").value ? "请在设置中配置运行环境。" :
+            empty ? "请在设置中添加模型，或选择 Codex。" : "请在设置的运行环境中指定推理程序。";
+        el("test").hidden = !inSettings || category!=="Models" || state.busy || !el("open").hidden;
         el("codexhint").hidden = !cloud;
         el("localhint").hidden = !model;
         el("noModels").hidden = !empty || !el("python").value;
@@ -605,9 +646,10 @@ async function showPanel(win) {
             if (current!==state || state.cancelled) return;
             el("python").value=python;
             el("python").onchange();
+            if (category==="Runtime") showCategory("Models");
             el("environment").open=false;
             status("独立运行环境已就绪。"+(engine.value==="codex" ? "请检查 Codex 登录。" :
-                models.length ? "可直接试译首页。" : "接下来请选择模型，点击「下载并安装」。"));
+                models.length ? "可在翻译窗口试译首页。" : "接下来请选择模型，点击「下载并安装」。"));
         } catch(e) {
             if (!state.cancelled) status(e.message+" 原有设置未更改。",true);
         } finally {
@@ -630,11 +672,23 @@ async function showPanel(win) {
             installDir.value = installDir.title = root;
         } catch (e) { status(e.message,true); }
     };
+    // Physical RAM is only a hint. It says nothing about available GPU memory.
+    let ramGB = 0;
+    try {
+        ramGB = Math.round(Number(Services.sysinfo.getProperty("memsize")) / 2**30);
+    } catch { /* The host may not expose system information. */ }
+    for (const [key,entry] of Object.entries(catalog)) {
+        const option = doc.createElementNS(NS,"option");
+        option.value = key;
+        option.textContent = entry.name+" · "+(entry.size/1e9).toFixed(2)+" GB";
+        el("preset").appendChild(option);
+    }
     el("preset").onchange = () => {
-        el("installInfo").textContent = (el("preset").value==="hy18"
-            ? "混元 1.8B · 约 1.91 GB，适合日常阅读。"
-            : "混元 7B · 约 4.62 GB，建议内存充足时选用。")
-            + "自动配置运行库（约 31 MB）并试译。已有文件会优先复用。";
+        const entry = catalog[el("preset").value];
+        const warning = ramGB && entry.size > ramGB * 2**30 * 0.5
+            ? "检测到约 "+ramGB+" GB 系统内存，建议先试较小模型。" : "";
+        el("installInfo").textContent = warning+entry.note+" · "+entry.quant+
+            "。自动配置运行库并试译。优先复用已下载的文件。";
     };
     el("preset").onchange();
     el("installModel").onclick = async () => {
@@ -652,7 +706,7 @@ async function showPanel(win) {
             return;
         }
         const preset = el("preset").value;
-        const name = preset==="hy18" ? "混元 1.8B" : "混元 7B";
+        const name = catalog[preset].name;
         const cpu = el("cpuOnly").checked;
         const job = {install:true, root, preset, cpu, mirror:el("modelSource").value==="mirror",
             known:models.map(m=>m.path), server:normalizePath(el("server").value)};
@@ -665,6 +719,7 @@ async function showPanel(win) {
             status("正在检查已有模型和运行环境…");
             el("bar").removeAttribute("value");
             dir = await IOUtils.createUniqueDirectory(PathUtils.tempDir,"PaperLingoSetup");
+            await IOUtils.writeUTF8(PathUtils.join(dir,"models.json"),catalogJSON);
             const asset = await invoke(state,job,python,dir,ev=>{
                 if (state.cancelled) return;
                 if (Number.isFinite(ev.progress)) el("bar").value=ev.progress;
@@ -692,7 +747,7 @@ async function showPanel(win) {
             el("python").onchange();
             commit(old ? models.map(m=>m===old ? model : m) : [...models,model],model.id);
             el("quick").open=false;
-            status(model.name+" 已就绪，试译成功 · "+result.sample+" 现在可试译首页。");
+            status(model.name+" 已就绪，试译成功 · "+result.sample+" 已设为默认翻译模型。");
         } catch (e) {
             if (!state.cancelled) {
                 status(e.message+(testing ? " 文件已保留，可在下载选项中尝试兼容模式。" : ""),true);
@@ -714,6 +769,8 @@ async function showPanel(win) {
         const direction = job.lang === "zh" ? "英译中" : "中译英";
         const scope = job.pages ? "第 " + job.pages.replace("-", "–") + " 页" : "全文";
         el("runInfo").textContent = [job.model?.name || "Codex",direction,layout,scope].join(" · ");
+        el("skipCount").textContent = job.skipRefs ? (result.skipped
+            ? "参考文献保留原文 · "+result.skipped+" 段" : "未识别到独立的参考文献章节") : "";
         el("total").textContent = duration(elapsed);
         el("average").textContent = duration(elapsed / result.pages);
         el("pageCount").textContent = result.pages + " 页";
@@ -725,17 +782,25 @@ async function showPanel(win) {
 
     function mode(busy, completed=false) {
         state.busy = busy;
-        el("heading").textContent = state.configuring ? "正在配置独立运行环境" : state.installing ? "正在安装本地模型" : completed ? "翻译完成，译文已保存" : "PaperLingo 论文翻译";
+        const title = inSettings ? "PaperLingo 设置" : "PaperLingo 论文翻译";
+        el("heading").textContent = state.configuring ? "正在配置独立运行环境"
+            : state.installing ? "正在安装本地模型"
+            : completed ? "翻译完成，译文已保存" : title;
         el("summary").hidden = !completed;
         el("meter").hidden = !busy;
         el("open").hidden = !completed;
-        for (let id of ["setup","go","test"]) el(id).hidden = busy || completed;
+        const compact = busy || completed;
+        for (const id of ["setup","settingsButton","trial","go"]) el(id).hidden = compact || inSettings;
+        el("settings").hidden = compact || !inSettings;
+        el("back").hidden = compact || !inSettings || settingsOnly;
+        el(inSettings ? "modelSlot" : "engineSlot").appendChild(el("engineLabel"));
+        if (!compact) panel.scrollTop = 0;
         syncEngine();
         el("stop").textContent = busy ? (state.configuring ? "取消配置" : state.installing ? "取消安装" : "取消任务") : "关闭";
         el("stop").disabled = false;
         if (panel.open) panel.close();
-        panel.classList.toggle("compact",busy || completed);
-        if (busy || completed) panel.show();
+        panel.classList.toggle("compact",compact);
+        if (compact) panel.show();
         else panel.showModal();
     }
     function stop() {
@@ -748,14 +813,15 @@ async function showPanel(win) {
     }
     el("stop").onclick = stop;
     panel.oncancel = e => { e.preventDefault(); stop(); };
-    async function start(test) {
-        if (state.busy || adding) return;
+    async function start(test, trial=false) {
+        if (state.busy || adding || (!test && (!source || inSettings))) return;
         saveTerms();
-        let dir, keep = false, completed = false;
+        let dir, keep = false, completed = false, autoOpen = false;
         state.cancelled = false;
         try {
-            const pages = el("scope").value === "range" ? el("pages").value.trim() : el("scope").value;
-            if (!test && el("scope").value === "range" && !/^[1-9]\d{0,5}(-[1-9]\d{0,5})?$/.test(pages))
+            const range = !trial && el("scope").value === "range";
+            const pages = trial ? "1" : range ? el("pages").value.trim() : "";
+            if (!test && range && !/^[1-9]\d{0,5}(-[1-9]\d{0,5})?$/.test(pages))
                 throw Error("请输入单页或连续页码，例如 3 或 2-6。");
             const read = k => el(k).value.trim();
             const model = selected();
@@ -764,12 +830,13 @@ async function showPanel(win) {
             const server = normalizePath(read("server"));
             if (!validPath(python) || !/\\python\.exe$/i.test(python) ||
                 (model && (!validPath(server) || !/\\llama-server\.exe$/i.test(server)))) {
-                el("environment").open=true;
+                changeView(true);
+                showCategory("Runtime");
                 throw Error(model ? "请在运行环境中选择 python.exe 和 llama-server.exe。" : "请在运行环境中选择 python.exe。");
             }
             const began = win.performance.now();
             const job = {test, pages, engine:model ? "local" : "codex", lang:read("lang"),layout:read("layout"),
-                terms:test ? "" : read("terms"), ...(model ? {model,server} : {})};
+                skipRefs:el("skipRefs").checked, terms:test || !el("useTerms").checked ? "" : read("terms"), ...(model ? {model,server} : {})};
             remember();
             for (const k of ["lang","layout","python","server"]) Services.prefs.setStringPref(setting(k),read(k));
             mode(true);
@@ -806,6 +873,7 @@ async function showPanel(win) {
             const attachment = await Zotero.Attachments.importFromFile(options);
             keep = false;
             completed = true;
+            autoOpen = el("autoOpen").checked;
             showSummary(job, result, name, (win.performance.now() - began) / 1000);
             el("open").onclick = () => { dispose(); win.ZoteroPane.viewAttachment(attachment.id); };
         } catch (e) {
@@ -821,11 +889,17 @@ async function showPanel(win) {
                     } else await IOUtils.remove(dir,{recursive:true});
                 } catch { Zotero.debug("PaperLingo: temporary files could not be removed"); }
             }
-            if (current === state) mode(false,completed);
+            if (current === state) {
+                mode(false,completed);
+                if (autoOpen) el("open").click();
+            }
         }
     }
+    el("trial").onclick = () => start(false,true);
     el("go").onclick = () => start(false);
     el("test").onclick = () => start(true);
+    inSettings = settingsOnly || !el("python").value || !engine.value || (!!selected() && !el("server").value);
+    showCategory("Models");
     mode(false);
     return {el, start, state};
 }

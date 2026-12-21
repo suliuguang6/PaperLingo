@@ -1,0 +1,63 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<main xmlns="http://www.w3.org/1999/xhtml" id="settings" hidden="hidden">
+<section class="hint" id="runtimeIntro" hidden="hidden">
+<strong>首次使用 · 准备翻译环境</strong>
+<small>自动下载独立的 Python 3.12、排版组件和字体。首次需要联网，可能需要几分钟。不会更改系统 Python。</small>
+<button id="setupPython">一键配置运行环境</button>
+</section>
+<nav aria-label="设置分类">
+<button id="tabModels">模型</button><button id="tabRuntime">运行环境</button>
+<button id="tabTerms">术语表</button><button id="tabGeneral">常规</button>
+</nav>
+<section id="sectionModels">
+<div id="modelSlot"></div>
+<details id="quick">
+<summary>一键安装本地模型</summary>
+<div class="pathRow">
+<select id="preset" aria-label="选择要安装的模型"></select>
+<button id="installModel">下载并安装</button>
+</div>
+<small id="installInfo"></small>
+<details id="installOptions"><summary>安装位置与下载选项</summary>
+<div class="pathRow"><input id="installDir" aria-label="安装目录" readonly="readonly"/><button id="pickDir">更改目录</button></div>
+<label>模型下载源<select id="modelSource"><option value="official">Hugging Face（官方）</option><option value="mirror">HF-Mirror（第三方镜像）</option></select></label>
+<small>无法连接官方源时可切换镜像。两种来源都会校验文件。运行库来自 GitHub。</small>
+<label class="check"><input id="cpuOnly" type="checkbox"/>使用兼容模式，安装仅 CPU 运行库（影响所有本地模型）</label>
+</details>
+</details>
+<div class="modelBar">
+<button id="pickModel">＋ 导入 GGUF</button>
+<details id="management"><summary>本地模型管理<span id="modelCount"></span></summary>
+<div id="editModel" hidden="hidden">
+<div class="row"><label>显示名称<input id="modelName" maxlength="48" spellcheck="false"/></label>
+<label>推理设备<select id="device"><option value="auto">自动分配</option><option value="gpu">优先 GPU</option><option value="cpu">仅 CPU</option></select></label></div>
+<div class="line"><small id="activePath"></small><button id="removeModel">从列表移除</button></div>
+</div>
+<div class="pathRow"><input id="newPath" placeholder="也可粘贴 .gguf 文件的完整路径" aria-label="新模型文件路径" spellcheck="false"/><button id="addPath">添加</button></div>
+<small>支持 llama.cpp 可加载的 GGUF 文本模型，可多选。仅保存路径，移除不会删除文件。请使用可信来源的模型。</small>
+</details>
+</div>
+<div class="hint" id="noModels" hidden="hidden"><strong>添加你的第一个本地模型</strong><br/>推荐直接点击「下载并安装」。已有其他模型可以选择「导入 GGUF」。</div>
+</section>
+<section id="sectionRuntime" hidden="hidden">
+<details id="environment"><summary>运行环境</summary>
+<label for="python">Python 解释器</label><div class="pathRow"><input id="python" placeholder="选择已安装 BabelDOC 的 python.exe" spellcheck="false"/><button id="pick-python">浏览</button></div>
+<button id="switchRuntime" hidden="hidden">重新配置独立运行环境</button>
+<label for="server">本地推理程序</label><div class="pathRow"><input id="server" placeholder="选择 llama-server.exe" spellcheck="false"/><button id="pick-server">浏览</button></div>
+<small>仅选择可信的本机程序。Codex 模式只需要 Python 和已登录的 Codex。路径修改后自动保存。</small>
+</details>
+</section>
+<section id="sectionTerms" hidden="hidden">
+<details open="open"><summary>全局术语偏好<span id="termsCount"></span></summary>
+<div class="line"><label for="terms">全局术语偏好</label><span id="termsInfo" role="status"></span></div>
+<textarea rows="4" id="terms" placeholder="每行一条，例如&#10;thermal conductivity = 导热系数&#10;task allocation = 任务分配" spellcheck="false" aria-describedby="termNote"></textarea>
+<small id="termNote">当前 Zotero 配置下的所有文库、分类和论文共用。每行写一组“英文 = 中文”，中译英时自动反向匹配。删除行即可移除术语。</small>
+
+</details>
+</section>
+<section id="sectionGeneral" hidden="hidden">
+<label class="check"><input id="autoOpen" type="checkbox"/>翻译完成后自动打开译文</label>
+<small>翻译方向、版式和模型会自动记住。每次打开默认翻译整篇论文。</small>
+<p>PaperLingo 3.0.0 · Zotero 10</p>
+</section>
+</main>

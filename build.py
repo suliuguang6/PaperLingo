@@ -13,7 +13,7 @@ SRC = ROOT / "src"
 DIST = ROOT / "dist"
 VERSION = json.loads((SRC / "manifest.json").read_text(encoding="utf-8"))["version"]
 NAME = "PaperLingo-" + VERSION
-RUNTIME = ("manifest.json", "bootstrap.js", "worker.py", "panel.xhtml", "book.svg", "provision.py", "warmup.py", "windows-312.lock")
+RUNTIME = ("models.json", "manifest.json", "bootstrap.js", "worker.py", "panel.xhtml", "settings.xhtml", "book.svg", "provision.py", "warmup.py", "windows-312.lock")
 NOTICES = ("LICENSE", "THIRD_PARTY.md")
 SOURCES = (
     *("src/" + s for s in RUNTIME), *NOTICES,
@@ -43,7 +43,7 @@ def pack(target, entries):
 
 def build_xpi():
     DIST.mkdir(exist_ok=True)
-    for name in ("panel.xhtml", "book.svg"):
+    for name in ("panel.xhtml", "settings.xhtml", "book.svg"):
         ElementTree.parse(SRC / name)
     for script in ("worker.py", "provision.py", "warmup.py"):
         compile((SRC / script).read_bytes(), script, "exec")

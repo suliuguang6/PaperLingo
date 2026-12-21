@@ -47,6 +47,13 @@ class SetupTests(unittest.TestCase):
     def fetch(self, server):
         return p.download(self.asset, self.root, "model", server)
 
+    def test_catalog(self):
+        self.assertEqual(next(iter(p.MODELS)), "mt3-18")
+        self.assertEqual(p.MODELS["mt3-7"].filename, "Hy-MT3-7B-Q4_K_M.gguf")
+        self.assertEqual(len({m.digest for m in p.MODELS.values()}), len(p.MODELS))
+        for key in ("hy18", "hy7", "mt3-small", "mt3-large"):
+            self.assertIn(key, p.MODELS)
+
     def test_interruption_and_resume(self):
         server = MockServer(Reply(b"GGUF"), Reply(b"abcdefgh", "bytes 4-11/12"))
         self.assertEqual(self.fetch(server).read_bytes(), self.payload)

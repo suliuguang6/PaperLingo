@@ -23,5 +23,6 @@ PaperLingo 的插件代码、项目脚本、配套图标和文档以 [AGPL-3.0-o
 点击「下载并安装」后，程序按需获取下列上游文件。发行包不包含模型和第三方二进制文件。
 
 - [llama.cpp b13364](https://github.com/ggml-org/llama.cpp/releases/tag/b13364) 的 Windows x64 Vulkan 或 CPU 压缩包。
+- 腾讯混元 [Hy-MT3-1.8B-GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/tree/main) 和 [Hy-MT3-7B-GGUF](https://huggingface.co/tencent/Hy-MT3-7B-GGUF/tree/main) 的 Q8_0 与 Q4_K_M 版本。文件大小、量化方式和 SHA-256 见 [models.json](src/models.json)。
 - 腾讯混元 [Hy-MT2-1.8B-Q8_0.gguf](https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/blob/main/Hy-MT2-1.8B-Q8_0.gguf) 与 [Hy-MT2-7B-Q4_K_M.gguf](https://huggingface.co/tencent/Hy-MT2-7B-GGUF/blob/main/Hy-MT2-7B-Q4_K_M.gguf)，这两个模型仓库标注为 Apache-2.0。
-- 默认模型下载源为 Hugging Face。用户可主动选择 [HF-Mirror](https://hf-mirror.com/) 第三方镜像。下载会向相应服务发出网络请求。两种来源均按 [provision.py](src/provision.py) 中固定的上游文件大小和 SHA-256 校验。
+- 默认模型下载源为 Hugging Face。用户可主动选择 [HF-Mirror](https://hf-mirror.com/) 第三方镜像。下载会向相应服务发出网络请求。两种来源均按 [模型清单](src/models.json) 中固定的上游文件大小和 SHA-256 校验。

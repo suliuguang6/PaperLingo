@@ -418,6 +418,57 @@ async def run(job):
     return await process(job,mode,cli)
 
 
+# Match a standalone heading, never an inline citation or a table of contents row.
+REF_TITLE = re.compile(
+    r"(?:(?:\d+(?:\.\d+)*|[IVXLCDM]+)[.)、]?\s*)?"
+    r"(?:references(?:\s+cited)?|bibliography|literature\s+cited|works\s+cited|参考文献|參考文獻)\s*[:：]?",
+    re.I,
+)
+AFTER_REFS = re.compile(
+    r"(?:(?:\d+|[IVXLCDM]+)[.)、]?\s*)?(?:appendi(?:x|ces)|supplementary (?:material|information|data)"
+    r"|acknowledg(?:e)?ments?|author biographies|author contributions|data availability|funding"
+    r"|conflicts? of interest|附录|附錄|补充材料|致谢|作者简介)(?:\b|[A-Z一二三]).*", re.I,
+)
+
+
+def reference_blocks(docs):
+    """Keep a section across pages until a new heading. Preserve page order."""
+    active = False
+    for page in docs.page:
+        for para in page.pdf_paragraph:
+            text = " ".join((para.unicode or "").split())
+            if not text:
+                continue
+            if REF_TITLE.fullmatch(text):
+                active = True
+            elif active and ((len(text) <= 100 and AFTER_REFS.fullmatch(text))
+                             or para.layout_label == "title"):
+                active = False
+            if active:
+                yield para
+
+
+def with_reference_filter(translator, stats):
+    # BabelDOC 0.6.2 exposes the complete paragraph list just before batching.
+    # Restore the original objects for typesetting, even on cancellation.
+    class SectionTranslator(translator):
+        def translate(self, docs):
+            excluded = {id(p) for p in reference_blocks(docs)}
+            if not excluded:
+                return super().translate(docs)
+            stats["skipped"] += len(excluded)
+            original = [(page, page.pdf_paragraph) for page in docs.page]
+            try:
+                for page, paragraphs in original:
+                    page.pdf_paragraph = [p for p in paragraphs if id(p) not in excluded]
+                return super().translate(docs)
+            finally:
+                for page, paragraphs in original:
+                    page.pdf_paragraph = paragraphs
+
+    return SectionTranslator
+
+
 async def process(job,mode,cli):
     if job["test"]:
         emit(done=True, calls=0)
@@ -427,7 +478,11 @@ async def process(job,mode,cli):
     emit(progress=2, label="正在加载本地排版模型")
     import joblib.externals.loky.backend.context as loky
     loky.physical_cores_cache = os.cpu_count() or 2
-    from babeldoc.format.pdf.high_level import async_translate
+    from babeldoc.format.pdf import high_level
+    stats = {"skipped": 0}
+    if job.get("skipRefs"):
+        # Each worker handles exactly one job in its own Python process.
+        high_level.ILTranslatorLLMOnly = with_reference_filter(high_level.ILTranslatorLLMOnly, stats)
     from babeldoc.format.pdf.translation_config import TranslationConfig, WatermarkOutputMode
     from babeldoc.translator.translator import OpenAITranslator, set_translate_rate_limiter
     set_translate_rate_limiter(30)
@@ -474,7 +529,7 @@ async def process(job,mode,cli):
         no_mono=not mono, no_dual=mono, use_alternating_pages_dual=job["layout"] == "alternate",
         watermark_output_mode=WatermarkOutputMode.NoWatermark,
     )
-    async for event in async_translate(config):
+    async for event in high_level.async_translate(config):
         if batch.error:
             config.cancel_translation()
             raise Failure(batch.error)
@@ -482,15 +537,19 @@ async def process(job,mode,cli):
         if kind == "finish":
             result = event["translate_result"]
             path = result.mono_pdf_path if mono else result.dual_pdf_path
+            if not batch.calls and stats["skipped"]:
+                raise Failure("所选页只识别到参考文献。请取消「跳过参考文献」或调整范围。")
             if not batch.calls:
                 raise Failure("没有提取到可翻译的正文。扫描件请先做 OCR。")
             if not path or not Path(path).is_file():
                 raise Failure("排版引擎没有生成 PDF。")
             Path(path).replace("translated.pdf")
-            emit(done=True, calls=batch.calls, pages=page_count, segments=len(batch.cache),
+            emit(done=True, calls=batch.calls, pages=page_count, skipped=stats["skipped"], segments=len(batch.cache),
                  translationSeconds=batch.translation_seconds)
             return
         if kind == "error":
+            if type(event.get("error")).__name__ == "ScannedPDFError":
+                raise Failure("排版引擎判定所选内容为扫描件。请尝试包含更多正文的页码，或先做 OCR。")
             raise Failure("排版失败，请检查是否为扫描件、损坏文件或已翻译的 PDF。")
         pct = int(event.get("overall_progress", 0))
         label = "正在分析版面" if not batch.calls else f"正在翻译和排版 · 已完成 {batch.calls} 批"
