@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""One short-lived worker per job. Read the request from a private pipe."""
+"""One short-lived worker per queue. Read the request from a private pipe."""
 import asyncio
 import json
 import logging
@@ -216,6 +216,26 @@ def matches(terms,text,limit):
     return lines
 
 
+# The pause marker lives outside the per-document working directories.
+# In-flight calls can finish. No new model request is started while paused.
+pause_marker = None
+
+
+def checkpoint():
+    while pause_marker is not None and pause_marker.exists():
+        time.sleep(0.12)
+
+
+def offload_device(line):
+    match = re.search(rb"offloaded\s+(\d+)/(\d+)\s+layers to GPU", line, re.I)
+    if not match:
+        return None
+    loaded, total = map(int, match.groups())
+    if loaded == 0:
+        return "CPU"
+    return "GPU" if loaded == total else "GPU + CPU"
+
+
 class LocalMT:
     limit = 12500
     def __init__(self, job):
@@ -225,6 +245,7 @@ class LocalMT:
         self.lang = job["lang"]
         model, exe, device, slots = local_config(job)
         self.label = job["model"]["name"]
+        self.device = "CPU" if device == "cpu" else "本地 · 未识别"
         self.terms = glossary(job)
         contain_children()
         self.server = None
@@ -236,7 +257,7 @@ class LocalMT:
             port = str(sock.getsockname()[1])
         emit(label="正在加载 "+self.label+"…",batch=True)
         args=[str(exe),"-m",str(model), "--offline", "--host","127.0.0.1","--port",port,
-              "--no-webui","--no-agent","--alias","paperlingo-"+self.mode,"--api-key",key,
+              "--no-webui","-lv","4","--no-agent","--alias","paperlingo-"+self.mode,"--api-key",key,
               *backend_options(device),"-np",str(slots),"-c",str(slots*3072),
               "-b","512","-ub","256","--reasoning","off","--no-context-shift"]
         if slots>1:
@@ -244,8 +265,15 @@ class LocalMT:
         env={k:v for k,v in os.environ.items() if not k.upper().startswith(("LLAMA_ARG_","OPENAI_","CODEX_","HF_"))}
         try:
             self.server=subprocess.Popen(args,cwd=exe.parent,stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,env=env,
+                stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=env,
                 creationflags=subprocess.CREATE_NO_WINDOW)
+            # Parse only layer counts. Do not retain raw server output.
+            def read_device():
+                for line in self.server.stdout:
+                    reported = offload_device(line)
+                    if reported:
+                        self.device = reported
+            threading.Thread(target=read_device, daemon=True).start()
             self.client=httpx.Client(base_url="http://127.0.0.1:"+port,
                 headers={"Authorization":"Bearer "+key},trust_env=False,follow_redirects=False,
                 timeout=httpx.Timeout(180,connect=2))
@@ -278,6 +306,7 @@ class LocalMT:
         if self.client: self.client.close()
 
     def request(self, text):
+        checkpoint()
         import httpx
         to = "简体中文" if self.lang == "zh" else "英语"
         terms = matches(self.terms,text,550)
@@ -344,7 +373,12 @@ class Batches:
         self.calls = 0
         self.translation_seconds = 0.0
         self.cache = {}
-        threading.Thread(target=self.consume,daemon=True).start()
+        self.consumer = threading.Thread(target=self.consume,daemon=True)
+        self.consumer.start()
+
+    def close(self):
+        self.pending.put(None)
+        self.consumer.join()
 
     def submit(self, texts):
         if self.error:
@@ -355,7 +389,10 @@ class Batches:
 
     def consume(self):
         while True:
-            group = [self.pending.get()]
+            first = self.pending.get()
+            if first is None:
+                return
+            group = [first]
             start = time.monotonic()
             while len(group) < 10 and time.monotonic()-start < 0.8:
                 try:
@@ -375,6 +412,7 @@ class Batches:
                     emit(label=f"正在处理第 {self.calls+1} 批 · {len(rows)} 段", batch=True)
                     relevant = matches(self.terms,"\n".join(rows),2000) if self.terms else []
                     hint = "\nTerminology preferences:\n" + "\n".join(relevant) if relevant else ""
+                    checkpoint()
                     began = time.monotonic()
                     translated = self.cli.translate(rows, self.instruction + hint)
                     self.translation_seconds += time.monotonic() - began
@@ -411,11 +449,43 @@ async def run(job):
                 if not text or text==sample: raise Failure("未能取得测试译文，请确认模型可用于中英文翻译。")
                 emit(done=True,calls=1,sample=text)
                 return
-            return await process(job,mode,cli)
+            return await run_documents(job, mode, cli)
         finally:
             cli.close()
     cli = ChatGPT()
-    return await process(job,mode,cli)
+    return await run_documents(job, mode, cli)
+
+
+async def run_documents(job, mode, cli):
+    """Only advance after Zotero has saved the last attachment and staged the next PDF."""
+    global pause_marker
+    slot = job.get("slot")
+    if slot is None:
+        result = await process(job, mode, cli)
+        if result:
+            emit(done=True, **result)
+        return
+    root = Path.cwd()
+    pause_marker = root / "paused"
+    try:
+        while type(slot) is int and slot >= 0:
+            checkpoint()
+            emit(label="正在分析版面", progress=2,
+                 device=cli.device if mode=="local" else "Codex 云端")
+            os.chdir(root / str(slot))
+            try:
+                result = await process(job, mode, cli)
+            finally:
+                os.chdir(root)
+            checkpoint()
+            emit(fileDone=slot, **result)
+            line = sys.stdin.buffer.readline()
+            if not line:
+                return
+            slot = json.loads(line)
+        emit(done=True)
+    finally:
+        pause_marker = None
 
 
 # Match a standalone heading, never an inline citation or a table of contents row.
@@ -480,9 +550,6 @@ async def process(job,mode,cli):
     loky.physical_cores_cache = os.cpu_count() or 2
     from babeldoc.format.pdf import high_level
     stats = {"skipped": 0}
-    if job.get("skipRefs"):
-        # Each worker handles exactly one job in its own Python process.
-        high_level.ILTranslatorLLMOnly = with_reference_filter(high_level.ILTranslatorLLMOnly, stats)
     from babeldoc.format.pdf.translation_config import TranslationConfig, WatermarkOutputMode
     from babeldoc.translator.translator import OpenAITranslator, set_translate_rate_limiter
     set_translate_rate_limiter(30)
@@ -529,6 +596,28 @@ async def process(job,mode,cli):
         no_mono=not mono, no_dual=mono, use_alternating_pages_dual=job["layout"] == "alternate",
         watermark_output_mode=WatermarkOutputMode.NoWatermark,
     )
+    # BabelDOC does layout on a separate thread. Gate stage boundaries there
+    # as well as gating model requests and attachment delivery.
+    monitor = high_level.ProgressMonitor
+
+    class PausableMonitor(monitor):
+        def stage_start(self, *args, **kwargs):
+            checkpoint()
+            return super().stage_start(*args, **kwargs)
+
+    original = high_level.ILTranslatorLLMOnly
+    high_level.ProgressMonitor = PausableMonitor
+    if job.get("skipRefs"):
+        high_level.ILTranslatorLLMOnly = with_reference_filter(original, stats)
+    try:
+        return await render(high_level, config, batch, stats, mono, page_count)
+    finally:
+        high_level.ILTranslatorLLMOnly = original
+        high_level.ProgressMonitor = monitor
+        batch.close()
+
+
+async def render(high_level, config, batch, stats, mono, page_count):
     async for event in high_level.async_translate(config):
         if batch.error:
             config.cancel_translation()
@@ -544,16 +633,25 @@ async def process(job,mode,cli):
             if not path or not Path(path).is_file():
                 raise Failure("排版引擎没有生成 PDF。")
             Path(path).replace("translated.pdf")
-            emit(done=True, calls=batch.calls, pages=page_count, skipped=stats["skipped"], segments=len(batch.cache),
-                 translationSeconds=batch.translation_seconds)
-            return
+            return dict(calls=batch.calls, pages=page_count, skipped=stats["skipped"],
+                        segments=len(batch.cache), translationSeconds=batch.translation_seconds)
         if kind == "error":
             if type(event.get("error")).__name__ == "ScannedPDFError":
                 raise Failure("排版引擎判定所选内容为扫描件。请尝试包含更多正文的页码，或先做 OCR。")
             raise Failure("排版失败，请检查是否为扫描件、损坏文件或已翻译的 PDF。")
+        checkpoint()
         pct = int(event.get("overall_progress", 0))
-        label = "正在分析版面" if not batch.calls else f"正在翻译和排版 · 已完成 {batch.calls} 批"
-        emit(progress=max(3, min(97, pct)), label=label)
+        details = {}
+        if event.get("stage") == "Translate Paragraphs":
+            total = int(event.get("stage_total") or 0)
+            count = min(total, int(event.get("stage_current") or 0))
+            details = dict(processed=count, total=total)
+            label = "正在翻译正文"
+        elif batch.calls:
+            label = "正在排版译文"
+        else:
+            label = "正在分析版面"
+        emit(progress=max(3, min(97, pct)), label=label, **details)
     raise Failure("排版引擎提前退出。")
 
 

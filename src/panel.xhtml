@@ -116,6 +116,32 @@ nav button[aria-pressed="true"]{color:var(--accent);background:var(--paper);box-
 #skipCount{margin-top:8px}
 footer{flex-wrap:wrap}
 @media(max-height:620px){header,footer{padding-block:10px}main{padding-top:10px}}
+dialog.tracking{width:min(432px,88vw)}
+#taskInfo{padding:14px 22px 0;font-variant-numeric:tabular-nums}
+#taskInfo .line{justify-content:space-between}
+#taskName{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#percentage{color:var(--accent)}
+#liveStats{display:grid;grid-template-columns:1fr 1fr;gap:5px 14px;margin:10px 0 0}
+#liveStats div{display:flex;align-items:center;justify-content:space-between;gap:4px}
+#liveStats dt{color:var(--quiet);font-size:12px}
+#liveStats dd{font-size:13px;font-weight:600;margin:0}
+#queueBox{padding:12px 22px 0}
+#queueTitle{font-size:13px;color:var(--quiet);margin-bottom:5px}
+#queueList{max-height:25vh;overflow-y:auto;margin:0;padding:0;list-style:none;user-select:text}
+#queueList li{padding:7px 4px;display:grid;grid-template-columns:1fr auto;column-gap:8px;align-items:center}
+#queueList li+li{border-top:1px solid var(--rule)}
+#queueList span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+#queueList b{color:var(--quiet);font-size:12px;font-weight:400}
+#queueList .active{background:var(--pale);border-radius:6px}
+#queueList .active b,#queueList button{color:var(--accent);font-weight:600}
+#queueList button{font-size:12px;padding:1px 6px;height:auto}
+#queueList small{grid-column:1/-1;white-space:normal;overflow-wrap:anywhere;color:light-dark(#a13728,#ffafa6)}
+#pause{color:var(--accent);margin-right:auto}
+#restore{display:none}
+dialog.minimized{width:min(312px,80vw);border-radius:10px}
+dialog.minimized>:not(#restore){display:none!important}
+dialog.minimized #restore{display:block;width:100%;height:42px;color:var(--accent);background:var(--pale);border:0}
+@media(max-width:490px){#liveStats{grid-template-columns:1fr}}
 </style>
 <dialog id="panel" aria-labelledby="heading">
 <header><img id="icon" alt=""/><div class="col"><h2 id="heading">PaperLingo 论文翻译</h2><small id="filename"></small></div><button id="settingsButton">设置</button></header>
@@ -131,13 +157,13 @@ footer{flex-wrap:wrap}
 <label class="check" title="识别独立的参考文献标题，保留该节原文"><input type="checkbox" id="skipRefs"/>跳过参考文献</label>
 </div>
 <div class="hint" id="setupHint" hidden="hidden"></div>
-<div class="hint" id="localhint"><strong id="which"></strong><br/>在本机翻译，论文不会发送到云端。完成后释放模型，译文另存为新附件。</div>
-<div id="codexhint" hidden="hidden" class="hint"><strong>ChatGPT 登录 · 通过本机 Codex</strong><br/>翻译时会把选定页的文本和匹配到的术语发送给 OpenAI，使用账号的 Codex 额度。PDF 在本机排版并另存，原文保留。</div>
+<div class="hint" id="localhint"><strong id="which"></strong><br/>在本机翻译，论文不会发送到云端。队列完成后释放模型，译文另存为新附件。</div>
+<div id="codexhint" hidden="hidden" class="hint"><strong>ChatGPT 登录 · 通过本机 Codex</strong><br/>翻译时会把各篇选定页的文本和匹配到的术语发送给 OpenAI，使用账号的 Codex 额度。PDF 在本机排版并另存，原文保留。</div>
 </main>
 <section id="summary" hidden="hidden" aria-label="本次翻译统计" aria-live="polite">
 <p id="runInfo"></p>
 <dl id="timing">
-<div title="从启动任务到译文附件保存成功，含模型加载、排版和保存"><dt>总耗时</dt><dd id="total"></dd></div>
+<div title="当前论文从启动到保存成功的时间，扣除暂停时长"><dt>总耗时</dt><dd id="total"></dd></div>
 <div title="总耗时除以处理的原文页数"><dt>平均每页</dt><dd id="average"></dd></div>
 </dl>
 <dl id="metrics">
@@ -148,7 +174,18 @@ footer{flex-wrap:wrap}
 </dl>
 <small id="skipCount"></small>
 </section>
+<section id="taskInfo" hidden="hidden" aria-label="当前论文进度">
+<div class="line"><span id="taskName"></span><strong id="percentage">0%</strong></div>
+<dl id="liveStats">
+<div><dt>处理段落</dt><dd id="processed">统计中</dd></div>
+<div><dt>推理设备</dt><dd id="hardware">检测中</dd></div>
+<div><dt>本篇用时</dt><dd id="elapsed">00:00</dd></div>
+<div><dt>预计剩余</dt><dd id="remaining">估算中</dd></div>
+</dl>
+</section>
 <div id="meter" hidden="hidden"><progress max="100" id="bar"></progress></div>
 <div id="status" role="status"></div>
-<footer><button id="test">检查登录</button><button id="stop">关闭</button><button id="back">返回翻译</button><button id="trial">试译首页</button><button id="go">开始翻译</button><button id="open" hidden="hidden">打开译文</button></footer>
+<section id="queueBox" hidden="hidden"><div id="queueTitle"></div><ol id="queueList" aria-label="翻译队列"></ol></section>
+<button id="restore" title="展开翻译队列">查看翻译进度</button>
+<footer><button id="pause" hidden="hidden">暂停</button><button id="background" hidden="hidden">后台运行</button><button id="test">检查登录</button><button id="stop">关闭</button><button id="back">返回翻译</button><button id="trial">试译首页</button><button id="go">开始翻译</button><button id="open" hidden="hidden">打开译文</button></footer>
 </dialog></div>

@@ -38,3 +38,46 @@ vm.runInNewContext(src.slice(begin,end),context);
     assert.equal(saved,"bad JSON");
     console.log("Registry checks passed");
 })().catch(error=>{console.error(error);process.exitCode=1;});
+
+// Exercise the same clock and selection code used by the Zotero panel.
+const queueContext = {
+    IOUtils:{exists:async path=>!!path},
+    PathUtils:{filename:path=>path},
+    Zotero:{Libraries:{get:()=>({editable:true,filesEditable:true})},
+        Items:{get:()=>({getField:()=>"Title"})}}
+};
+vm.runInNewContext(src.slice(src.indexOf("async function selectedPDF("),
+    src.indexOf("async function addTranslation("))+"\nthis.Clock = PaperClock;",queueContext);
+(async()=>{
+    let now=0;
+    const timer = new queueContext.Clock(()=>now);
+    assert.equal(timer.remaining(),"估算中");
+    timer.update(2);
+    now=10000;
+    timer.update(3);
+    now=15000;
+    timer.update(51);
+    assert.equal(timer.remaining(),"约 00:05");
+    timer.pause();
+    now+=75000;
+    timer.update(12);
+    assert.equal(timer.percent,51);
+    assert.equal(timer.elapsed(),15);
+    timer.resume();
+    now+=2000;
+    assert.equal(timer.elapsed(),17);
+    assert.equal(queueContext.clockText(3702),"01:01:42");
+    const pdf = {id:3, libraryID:1, parentID:1,isPDFAttachment:()=>true,isRegularItem:()=>false,
+        getField:()=>"PDF",getFilePathAsync:async()=>"1.pdf"};
+    const paper = {isRegularItem:()=>true,getBestAttachments:async()=>[
+        {...pdf,id:4,getField:()=>"PaperLingo 译文 · MT3"}, pdf]};
+    const missing = {...pdf,id:5,getFilePathAsync:async()=>null};
+    const win=items=>({ZoteroPane:{getSelectedItems:()=>items}});
+    const list=await queueContext.selectedPapers(win([paper,pdf,missing]));
+    assert.equal(list.length,2);
+    assert.equal(list[0].item,pdf);
+    assert.equal(list[0].label,"Title");
+    assert.match(list[1].skip,/下载/);
+    await assert.rejects(queueContext.selectedPapers(win([])));
+    console.log("Queue selection and progress checks passed");
+})().catch(error=>{console.error(error);process.exitCode=1;});

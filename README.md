@@ -2,11 +2,11 @@
 
 # PaperLingo · Zotero 论文翻译
 
-在 Zotero 中右键点一篇论文，生成左右对照、双语交替页或仅译文 PDF。支持英译中、中译英、全局术语表和翻译耗时统计，原始 PDF 保留。
+在 Zotero 中选中一篇或多篇论文，右键开始翻译，生成左右对照、双语交替页或仅译文 PDF。支持英译中、中译英、全局术语表和翻译耗时统计，原始 PDF 保留。
 
 **Windows x64 · Zotero 10.x · 无需预装 Python · [AGPL-3.0-only](LICENSE)**
 
-[**下载 PaperLingo 3.0.0（XPI）**](https://github.com/suliuguang6/PaperLingo/releases/download/v3.0.0/PaperLingo-3.0.0.xpi)　|　[使用指南](docs/guide.md)　|　[故障排查](docs/guide.md#故障排查)　|　[版本说明](https://github.com/suliuguang6/PaperLingo/releases/tag/v3.0.0)
+[**下载 PaperLingo 3.1.0（XPI）**](https://github.com/suliuguang6/PaperLingo/releases/download/v3.1.0/PaperLingo-3.1.0.xpi)　|　[使用指南](docs/guide.md)　|　[故障排查](docs/guide.md#故障排查)　|　[版本说明](https://github.com/suliuguang6/PaperLingo/releases/tag/v3.1.0)
 
 ## 第一次安装
 
@@ -14,7 +14,7 @@
 
 ### 1. 在 Zotero 中安装插件
 
-打开 [Zotero](https://www.zotero.org/download/)，点 **工具 → 插件 → 齿轮 → 从文件安装插件**，选中 `PaperLingo-3.0.0.xpi`。
+打开 [Zotero](https://www.zotero.org/download/)，点 **工具 → 插件 → 齿轮 → 从文件安装插件**，选中 `PaperLingo-3.1.0.xpi`。
 
 ### 2. 点「一键配置运行环境」
 
@@ -46,9 +46,17 @@
 
 > 想把模型和推理程序装到 D 盘？下载前展开「安装位置与下载选项」，点「更改目录」。中途取消后，选回同一模型和目录，重新点击安装即可尝试续传。遇到下载或硬件问题，请看[常见问题](docs/guide.md#故障排查)。
 
+## 批量翻译和后台进度
+
+在 Zotero 文库里按住 Ctrl 或 Shift 选中多篇论文或 PDF，右键选择 **PaperLingo 论文翻译…**。核对列表和共用设置，点 **开始翻译**。每篇完成后立即保存，已完成的条目可直接打开译文。
+
+进度窗口显示当前论文的百分比、段落数、用时、预计剩余时间和推理设备。点 **暂停** 可暂缓后续翻译，点 **继续** 恢复。点 **后台运行** 可收起窗口，点击右下角进度条或 **工具 → PaperLingo 查看翻译队列…** 重新展开。运行期间请保持 Zotero 打开。
+
+[队列行为、估时与取消说明](docs/guide.md#批量翻译和后台运行)
+
 ## 从旧版升级
 
-已有可用翻译环境的用户只需下载 [XPI 安装包](https://github.com/suliuguang6/PaperLingo/releases/download/v3.0.0/PaperLingo-3.0.0.xpi)，从 Zotero 插件管理器覆盖安装。已有模型、术语和环境设置会保留。已安装的 MT2 可继续使用，升级插件不会自动下载或替换模型。需要 MT3 时在设置中手动安装。希望切换到插件管理的 Python 时，请在「运行环境」中点「重新配置独立运行环境」。原环境会保留。
+已有可用翻译环境的用户只需下载 [XPI 安装包](https://github.com/suliuguang6/PaperLingo/releases/download/v3.1.0/PaperLingo-3.1.0.xpi)，从 Zotero 插件管理器覆盖安装。已有模型、术语和环境设置会保留。已安装的 MT2 可继续使用，升级插件不会自动下载或替换模型。需要 MT3 时在设置中手动安装。希望切换到插件管理的 Python 时，请在「运行环境」中点「重新配置独立运行环境」。原环境会保留。
 
 ## 还有哪些选择？
 

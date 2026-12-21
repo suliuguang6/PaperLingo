@@ -26,7 +26,7 @@ function startup({ id, rootURI }) {
             menus: [{
                 menuType: "menuitem", icon: base + "book.svg",
                 onShowing(_e, ctx) {
-                    ctx.menuElem.setAttribute("label", key==="tools" ? "PaperLingo 设置…" : "PaperLingo 论文翻译…");
+                    ctx.menuElem.setAttribute("label", (current?.running || current?.panel.classList.contains("minimized")) ? "PaperLingo 查看翻译队列…" : key==="tools" ? "PaperLingo 设置…" : "PaperLingo 论文翻译…");
                 },
                 onCommand(e) {
                     const win = e.target.ownerDocument.defaultView;
@@ -43,24 +43,87 @@ function shutdown() {
     current?.dispose();
 }
 
-async function selectedPDF(win) {
-    const items = win.ZoteroPane.getSelectedItems();
-    if (items.length !== 1) throw Error("请在文库中选中一篇论文或一个 PDF 附件。");
-    let item = items[0];
+async function selectedPDF(item) {
     if (item.isRegularItem()) {
-        const list = (await item.getBestAttachments()).filter(a => a.isPDFAttachment()
+        const list = await item.getBestAttachments();
+        item = list.find(a => a.isPDFAttachment()
             && !/^(GPT|混元 1\.8B|混元 7B|PaperLingo) 译文/.test(a.getField("title")));
-        item = list[0];
     }
-    if (!item?.isPDFAttachment()) throw Error("未找到原文 PDF，请直接选中 PDF 附件。");
+    if (!item?.isPDFAttachment()) throw Error("未找到原文 PDF");
     const lib = Zotero.Libraries.get(item.libraryID);
-    if (!lib.editable || !lib.filesEditable) throw Error("当前文库不允许添加文件。");
+    if (!lib.editable || !lib.filesEditable) throw Error("文库不允许添加附件");
     const file = await item.getFilePathAsync();
-    if (!file || !(await IOUtils.exists(file))) throw Error("请先在 Zotero 下载并打开这份 PDF。");
-    return {item, file};
+    if (!file || !(await IOUtils.exists(file))) throw Error("PDF 尚未下载");
+    const title = item.parentID ? Zotero.Items.get(item.parentID)?.getField("title") : "";
+    const name = PathUtils.filename(file);
+    return {item, file, name, label:title || name};
 }
 
-async function invoke(state, job, python, dir, onProgress) {
+async function selectedPapers(win) {
+    const entries = [], seen = new Set();
+    for (const item of win.ZoteroPane.getSelectedItems()) {
+        try {
+            const entry = await selectedPDF(item);
+            if (!seen.has(entry.item.id)) entries.push(entry);
+            seen.add(entry.item.id);
+        } catch (e) {
+            entries.push({name:item.getField("title") || "未命名条目", skip:e.message});
+        }
+    }
+    if (!seen.size) throw Error(entries[0]?.skip || "请选中论文或 PDF 附件。");
+    return entries;
+}
+
+function clockText(seconds) {
+    const total = Math.max(0,Math.round(seconds));
+    const pair = n => String(n).padStart(2,"0");
+    return (total>=3600 ? pair(Math.floor(total/3600))+":" : "") +
+        pair(Math.floor(total/60)%60)+":"+pair(total%60);
+}
+
+class PaperClock {
+    constructor(now) {
+        this.now = now;
+        this.began = now();
+        this.pausedAt = null;
+        this.percent = 0;
+        this.analysisAt = null;
+    }
+    elapsed() { return ((this.pausedAt ?? this.now()) - this.began)/1000; }
+    pause() { this.pausedAt ??= this.now(); }
+    resume() {
+        if (this.pausedAt !== null) this.began += this.now()-this.pausedAt;
+        this.pausedAt = null;
+    }
+    update(value) {
+        if (!Number.isFinite(value)) return;
+        if (this.analysisAt===null && value>2) this.analysisAt = this.elapsed();
+        this.percent = Math.max(this.percent, Math.min(100,Math.floor(value)));
+    }
+    remaining() {
+        const p = this.percent;
+        const seconds = this.elapsed() - this.analysisAt;
+        if (p>=98) return "即将完成";
+        if (this.analysisAt===null || p<10 || seconds<2) return "估算中";
+        return "约 " + clockText(Math.max(1,seconds*(100-p)/(p-2)));
+    }
+}
+
+async function addTranslation(entry, file, job, layout) {
+    const {item} = entry;
+    const {model, pages} = job;
+    const suffix = (job.lang === "zh" ? "中文" : "英文") + layout + (pages ? " · p." + pages : "");
+    const options = {
+        file, libraryID:item.libraryID, contentType:"application/pdf",
+        title:(model ? "PaperLingo 译文 · " + model.name : "GPT 译文") + " · " + suffix + " · " + entry.name.replace(/\.pdf$/i,""),
+        fileBaseName:(model ? model.id.slice(0,13) : "GPT") + "-" + job.lang + "-" + job.layout + (pages ? "-p" + pages : "") + "-" + item.key
+    };
+    if (item.parentID) options.parentItemID = item.parentID;
+    else options.collections = item.getCollections();
+    return Zotero.Attachments.importFromFile(options);
+}
+
+async function invoke(state, job, python, dir, onProgress, onFile=null) {
     if (!validPath(python) || !/\\python\.exe$/i.test(python) || !PathUtils.isAbsolute(python) || !(await IOUtils.exists(python))) {
         throw Error("请指定本机 python.exe，展开“运行环境”检查路径。");
     }
@@ -85,7 +148,7 @@ async function invoke(state, job, python, dir, onProgress) {
     try {
         if (state.cancelled) throw Error("已取消");
         await proc.stdin.write(JSON.stringify(script) + "\n" + JSON.stringify(job) + "\n");
-        await proc.stdin.close();
+        if (!onFile) await proc.stdin.close();
         while (true) {
             const chunk = await proc.stdout.readString();
             if (!chunk) break;
@@ -97,6 +160,12 @@ async function invoke(state, job, python, dir, onProgress) {
                 let event;
                 try { event = JSON.parse(line); } catch { continue; }
                 if (event.error) throw Error(event.error);
+                if (onFile && Number.isInteger(event.fileDone)) {
+                    const slot = await onFile(event);
+                    if (state.cancelled) throw Error("已取消");
+                    await proc.stdin.write(JSON.stringify(slot)+"\n");
+                    if (slot===null) await proc.stdin.close();
+                }
                 if (event.done) done = event;
                 if (event.label) onProgress(event);
             }
@@ -356,10 +425,11 @@ async function preparePython(win,state,managed,report) {
 
 async function showPanel(win, settingsOnly=false) {
     if (current) {
+        current.restore?.();
         current.panel.focus();
         return;
     }
-    const source = settingsOnly ? null : await selectedPDF(win);
+    const entries = settingsOnly ? [] : await selectedPapers(win);
     const [markup, settingsMarkup, catalogJSON] = await Promise.all(
         ["panel.xhtml","settings.xhtml","models.json"].map(name => packaged(base + name)));
     const catalog = JSON.parse(catalogJSON);
@@ -423,8 +493,10 @@ async function showPanel(win, settingsOnly=false) {
     function dispose() {
         saveTerms();
         state.cancelled = true;
+        releasePause();
         state.request?.abort();
         state.proc?.kill(0);
+        if (state.timer) win.clearInterval(state.timer);
         win.removeEventListener("unload",dispose);
         if (panel.open) panel.close();
         host.remove();
@@ -432,8 +504,6 @@ async function showPanel(win, settingsOnly=false) {
     }
     win.addEventListener("unload",dispose,{once:true});
     el("icon").src = base + "book.svg";
-    el("filename").textContent = source ? PathUtils.filename(source.file) : "模型与翻译偏好 · 自动保存";
-    el("filename").title = source?.file || "";
     const engine = el("engine");
     const selected = () => models.find(m => m.id===engine.value);
     const local = () => selected()?.name;
@@ -780,6 +850,256 @@ async function showPanel(win, settingsOnly=false) {
         status("");
     }
 
+
+    // Only the current PDF is staged. A completed attachment belongs to its
+    // original item even if the user changes Zotero selection during the run.
+    const papers = entries.filter(e => !e.skip);
+    const multiple = entries.length > 1;
+    const filename = !papers.length ? "模型与翻译偏好 · 自动保存"
+        : multiple ? "已选择 "+papers.length+" 篇 PDF · 使用相同翻译设置" : papers[0].name;
+    el("filename").textContent = filename;
+    el("filename").title = multiple ? filename : papers[0]?.file || "";
+    const make = tag => doc.createElementNS(NS,tag);
+    function drawEntry(entry) {
+        if (!multiple) return;
+        const row = entry.row;
+        const text = make("span");
+        text.textContent = entry.label || entry.name;
+        text.title = entry.label && entry.label!==entry.name ? entry.label+" · "+entry.name : entry.name;
+        const tag = make(entry.attachment ? "button" : "b");
+        tag.textContent = entry.attachment ? "已完成 · 打开" : entry.phase;
+        if (entry.attachment) tag.onclick = () => win.ZoteroPane.viewAttachment(entry.attachment.id);
+        row.replaceChildren(text,tag);
+        row.classList.toggle("active",entry===state.active && !entry.attachment && !entry.error);
+        if (entry.error || entry.skip) {
+            const note = make("small");
+            note.textContent = entry.error || entry.skip;
+            row.appendChild(note);
+        }
+    }
+    if (multiple) {
+        for (const entry of entries) {
+            entry.row = make("li");
+            el("queueList").appendChild(entry.row);
+            entry.phase = entry.skip ? "已跳过" : "等待中";
+            drawEntry(entry);
+        }
+        el("queueTitle").textContent = "翻译队列 · "+papers.length+" 篇待处理";
+        el("go").textContent = "开始翻译 ("+papers.length+")";
+        el("trial").textContent = "逐篇试译首页";
+    }
+    state.restore = () => {
+        panel.classList.remove("minimized");
+        panel.focus();
+    };
+    el("restore").onclick = state.restore;
+    el("background").onclick = () => {
+        panel.classList.add("minimized");
+        el("restore").focus();
+    };
+    function tick() {
+        const {clock,active} = state;
+        if (!clock || !active || state.cancelled) return;
+        const count = multiple ? (state.position+1)+" / "+papers.length+" · " : "";
+        const pct = clock.percent+"%";
+        el("elapsed").textContent = clockText(clock.elapsed());
+        el("remaining").textContent = state.paused ? "已暂停" : clock.remaining();
+        el("percentage").textContent = pct;
+        el("bar").value = clock.percent;
+        el("restore").textContent = "PaperLingo · "+count+(state.paused ? "已暂停" : pct)+"  展开";
+        if (multiple) {
+            const phase = state.paused ? "已暂停" : pct;
+            if (active.phase!==phase && !active.error && !active.attachment) {
+                active.phase=phase;
+                drawEntry(active);
+            }
+        }
+    }
+    function progress(ev) {
+        if (state.cancelled) return;
+        if (ev.device) el("hardware").textContent = ev.device;
+        if (ev.total>0) el("processed").textContent = ev.processed+" / "+ev.total;
+        state.lastLabel = ev.label;
+        state.clock.update(ev.progress);
+        if (!state.paused) {
+            status(ev.label);
+            tick();
+        }
+    }
+    async function gate() {
+        if (state.paused) await state.paused;
+        if (state.cancelled || current!==state) throw Error("已取消");
+    }
+    function releasePause() {
+        state.resume?.();
+        state.paused = state.resume = null;
+        state.clock?.resume();
+    }
+    el("pause").onclick = async () => {
+        if (!state.running || !state.dir || state.cancelled || el("pause").disabled) return;
+        const marker = PathUtils.join(state.dir,"paused");
+        el("pause").disabled = true;
+        const resume = !!state.paused;
+        try {
+            if (resume) {
+                await IOUtils.remove(marker,{ignoreAbsent:true});
+                releasePause();
+            } else {
+                state.paused = new Promise(resolve => { state.resume=resolve; });
+                state.clock.pause();
+                await IOUtils.writeUTF8(marker,"1");
+            }
+            if (state.cancelled || !state.running) return;
+            el("pause").textContent = resume ? "暂停" : "继续";
+            status(resume ? state.lastLabel : "已暂停 · 正在执行的步骤会先完成");
+            tick();
+        } catch {
+            if (!resume) releasePause();
+            status("无法切换暂停状态，请检查临时目录后重试。",true);
+        } finally {
+            el("pause").disabled = state.saving || state.cancelled;
+        }
+    };
+
+    async function translatePapers(job,python) {
+        const layout = {dual:"左右对照",alternate:"交替页",mono:"单语"}[job.layout];
+        const root = state.dir = await IOUtils.createUniqueDirectory(PathUtils.tempDir,"PaperLingo");
+        let cursor = 0, keep = false;
+        const folder = () => PathUtils.join(root,String(state.position));
+        const removeFolder = async () => {
+            try { await IOUtils.remove(folder(),{recursive:true,ignoreAbsent:true}); }
+            catch { Zotero.debug("PaperLingo: temporary folder in use"); }
+        };
+        function markFailure(e) {
+            if (!state.active) return;
+            state.active.phase = "失败";
+            state.active.error = e.message || "翻译失败";
+            drawEntry(state.active);
+            state.active = null;
+        }
+        async function next() {
+            while (cursor<papers.length) {
+                await gate();
+                state.position = cursor++;
+                const entry = state.active = papers[state.position];
+                state.clock = new PaperClock(()=>win.performance.now());
+                el("processed").textContent = "统计中";
+                el("taskName").textContent = multiple ? entry.label : entry.name;
+                el("taskName").title = entry.name;
+                el("heading").textContent = multiple ? "翻译任务 · "+cursor+" / "+papers.length : "正在翻译";
+                el("pause").disabled = false;
+                progress({label:"正在准备原文…"});
+                if (multiple) {
+                    el("queueTitle").textContent = "翻译队列 · "+cursor+" / "+papers.length;
+                    entry.row.scrollIntoView({block:"nearest"});
+                }
+                try {
+                    await IOUtils.makeDirectory(folder());
+                    await IOUtils.copy(entry.file,PathUtils.join(folder(),"source.pdf"));
+                    await gate();
+                    return state.position;
+                } catch (e) {
+                    if (state.cancelled) throw e;
+                    markFailure(Error("无法读取 PDF，请检查附件和磁盘空间。"));
+                    await removeFolder();
+                }
+            }
+            return null;
+        }
+        async function save(result) {
+            await gate();
+            if (result.fileDone!==state.position) throw Error("队列与译文编号不符，已停止导入。");
+            const entry = state.active;
+            const file = PathUtils.join(folder(),"translated.pdf");
+            state.saving = true;
+            el("pause").disabled = true;
+            el("stop").disabled = cursor===papers.length;
+            progress({label:"正在添加译文附件…",progress:99});
+            try {
+                entry.attachment = await addTranslation(entry,file,job,layout);
+                entry.result = result;
+                entry.seconds = state.clock.elapsed();
+                entry.phase = "已完成";
+                drawEntry(entry);
+                state.active = null;
+                await removeFolder();
+            } catch {
+                keep = true;
+                markFailure(Error("导入失败。译文暂存于 "+file));
+                for (const path of await IOUtils.getChildren(folder())) {
+                    if (PathUtils.filename(path)!=="translated.pdf") await IOUtils.remove(path,{recursive:true});
+                }
+            } finally {
+                state.saving = false;
+                el("stop").disabled = false;
+            }
+            return next();
+        }
+        try {
+            // A worker stays alive across successful documents. On failure,
+            // isolate the next document in a fresh process with a clean model.
+            while (!state.cancelled && cursor<papers.length) {
+                const slot = await next();
+                if (slot===null) break;
+                try {
+                    el("hardware").textContent = job.model ? "检测中" : "Codex 云端";
+                    await invoke(state,{...job,slot},python,root,progress,save);
+                } catch (e) {
+                    if (state.cancelled) break;
+                    if (state.active) {
+                        markFailure(e);
+                        await removeFolder();
+                    }
+                }
+            }
+        } finally {
+            state.dir = null;
+            if (!keep) {
+                try { await IOUtils.remove(root,{recursive:true}); }
+                catch { Zotero.debug("PaperLingo: temporary files could not be removed"); }
+            }
+        }
+    }
+
+    function finishQueue(job) {
+        state.running = false;
+        releasePause();
+        win.clearInterval(state.timer);
+        state.active = null;
+        const success = papers.filter(e => e.attachment);
+        const failures = papers.filter(e => e.error);
+        const cancelled = papers.length-success.length-failures.length;
+        const cancelNote = job.engine==="codex" ? "已发送的请求仍可能使用额度。" : "";
+        if (multiple) {
+            for (const entry of papers) {
+                if (!entry.attachment && !entry.error) entry.phase = "已取消";
+                drawEntry(entry);
+            }
+            mode(false,true);
+            el("summary").hidden = el("open").hidden = true;
+            el("heading").textContent = state.cancelled ? "队列已取消" : "队列处理完成";
+            el("queueTitle").textContent = "已完成 "+success.length+" · 失败 "+failures.length+
+                " · 取消 "+cancelled+" · 跳过 "+(entries.length-papers.length);
+            status(state.cancelled ? cancelNote : "");
+            el("restore").textContent = "PaperLingo · 完成 "+success.length+" / "+papers.length+"  查看";
+        } else if (success.length) {
+            const entry = success[0];
+            showSummary(job,entry.result,{dual:"左右对照",alternate:"交替页",mono:"单语"}[job.layout],entry.seconds);
+            el("open").onclick = () => { dispose(); win.ZoteroPane.viewAttachment(entry.attachment.id); };
+            mode(false,true);
+            el("restore").textContent = "PaperLingo · 翻译完成  查看";
+            if (el("autoOpen").checked && !panel.classList.contains("minimized")) el("open").click();
+        } else {
+            if (panel.classList.contains("minimized")) {
+                mode(false,true);
+                el("summary").hidden = el("open").hidden = true;
+                el("heading").textContent = "翻译未完成";
+                el("restore").textContent = "PaperLingo · 翻译未完成  查看";
+            } else mode(false);
+            status(state.cancelled ? "已取消。"+cancelNote : failures[0]?.error || "翻译失败。",!state.cancelled);
+        }
+    }
+
     function mode(busy, completed=false) {
         state.busy = busy;
         const title = inSettings ? "PaperLingo 设置" : "PaperLingo 论文翻译";
@@ -788,6 +1108,11 @@ async function showPanel(win, settingsOnly=false) {
             : completed ? "翻译完成，译文已保存" : title;
         el("summary").hidden = !completed;
         el("meter").hidden = !busy;
+        const running = !!state.running;
+        panel.classList.toggle("tracking",running || (completed && multiple));
+        el("taskInfo").hidden = el("pause").hidden = el("background").hidden = !running;
+        el("queueBox").hidden = !multiple || inSettings || (busy && !running);
+        el("filename").textContent = running ? state.engineName : filename;
         el("open").hidden = !completed;
         const compact = busy || completed;
         for (const id of ["setup","settingsButton","trial","go"]) el(id).hidden = compact || inSettings;
@@ -797,6 +1122,7 @@ async function showPanel(win, settingsOnly=false) {
         if (!compact) panel.scrollTop = 0;
         syncEngine();
         el("stop").textContent = busy ? (state.configuring ? "取消配置" : state.installing ? "取消安装" : "取消任务") : "关闭";
+        if (running && multiple) el("stop").textContent = "全部取消";
         el("stop").disabled = false;
         if (panel.open) panel.close();
         panel.classList.toggle("compact",compact);
@@ -807,16 +1133,18 @@ async function showPanel(win, settingsOnly=false) {
         if (!state.busy) return dispose();
         if (el("stop").disabled || state.committing) return;
         state.cancelled = true;
+        releasePause();
         state.request?.abort();
         state.proc?.kill(0);
+        el("pause").disabled = el("stop").disabled = true;
         status("正在取消…");
     }
     el("stop").onclick = stop;
     panel.oncancel = e => { e.preventDefault(); stop(); };
     async function start(test, trial=false) {
-        if (state.busy || adding || (!test && (!source || inSettings))) return;
+        if (state.busy || adding || (!test && (!papers.length || inSettings))) return;
         saveTerms();
-        let dir, keep = false, completed = false, autoOpen = false;
+        let dir;
         state.cancelled = false;
         try {
             const range = !trial && el("scope").value === "range";
@@ -834,65 +1162,47 @@ async function showPanel(win, settingsOnly=false) {
                 showCategory("Runtime");
                 throw Error(model ? "请在运行环境中选择 python.exe 和 llama-server.exe。" : "请在运行环境中选择 python.exe。");
             }
-            const began = win.performance.now();
             const job = {test, pages, engine:model ? "local" : "codex", lang:read("lang"),layout:read("layout"),
                 skipRefs:el("skipRefs").checked, terms:test || !el("useTerms").checked ? "" : read("terms"), ...(model ? {model,server} : {})};
             remember();
             for (const k of ["lang","layout","python","server"]) Services.prefs.setStringPref(setting(k),read(k));
-            mode(true);
-            el("bar").removeAttribute("value");
-            status(local() ? "正在启动 " + local() + "…" : test ? "正在检查本机 ChatGPT 登录…" : "正在启动本地排版引擎…");
-            dir = await IOUtils.createUniqueDirectory(PathUtils.tempDir, "PaperLingo");
-            if (!test) await IOUtils.copy(source.file,PathUtils.join(dir,"source.pdf"));
-            const result = await invoke(state,job,python,dir,ev => {
-                if (state.cancelled) return;
-                if (ev.batch) return status(ev.label);
-                if (local() && ev.progress >= 38 && ev.progress < 85) ev.label = local() + " 正在翻译";
-                el("bar").value = ev.progress;
-                status(ev.label + " · " + ev.progress + "%");
-            });
-            if (state.cancelled) throw Error("已取消");
             if (test) {
-                status(local() ? local() + " 测试通过 · " + result.sample : "已检测到 Codex 的 ChatGPT 登录 · 尚未发送论文");
+                mode(true);
+                el("bar").removeAttribute("value");
+                status(model ? "正在加载模型…" : "正在检查本机 ChatGPT 登录…");
+                dir = await IOUtils.createUniqueDirectory(PathUtils.tempDir,"PaperLingo");
+                const result = await invoke(state,job,python,dir,ev => status(ev.label));
+                status(model ? model.name+" 测试通过 · "+result.sample : "已检测到 Codex 的 ChatGPT 登录 · 尚未发送论文");
                 return;
             }
-            status("正在添加译文附件…");
-            el("stop").disabled = true;
-            const item = source.item;
-            const name = {dual:"左右对照",alternate:"交替页",mono:"单语"}[job.layout];
-            const suffix = (job.lang === "zh" ? "中文" : "英文") + name + (pages ? " · p." + pages : "");
-            const file = PathUtils.join(dir, "translated.pdf");
-            const options = {
-                file, libraryID:item.libraryID, contentType:"application/pdf",
-                title:(model ? "PaperLingo 译文 · " + model.name : "GPT 译文") + " · " + suffix + " · " + PathUtils.filename(source.file).replace(/\.pdf$/i,""),
-                fileBaseName:(model ? model.id.slice(0,13) : "GPT") + "-" + job.lang + "-" + job.layout + (pages ? "-p" + pages : "") + "-" + item.key
-            };
-            if (item.parentID) options.parentItemID = item.parentID;
-            else options.collections = item.getCollections();
-            keep = true;
-            const attachment = await Zotero.Attachments.importFromFile(options);
-            keep = false;
-            completed = true;
-            autoOpen = el("autoOpen").checked;
-            showSummary(job, result, name, (win.performance.now() - began) / 1000);
-            el("open").onclick = () => { dispose(); win.ZoteroPane.viewAttachment(attachment.id); };
+            state.running = true;
+            state.engineName = model?.name || "Codex";
+            for (const entry of papers) entry.error = null;
+            el("pause").textContent = "暂停";
+            el("pause").disabled = true;
+            el("hardware").textContent = model ? "检测中" : "Codex 云端";
+            mode(true);
+            state.timer = win.setInterval(tick,500);
+            try {
+                await translatePapers(job, python);
+            } catch (e) {
+                if (!state.cancelled) {
+                    for (const entry of papers) {
+                        if (entry.attachment || entry.error) continue;
+                        entry.error = e.message;
+                        entry.phase = "失败";
+                    }
+                }
+            } finally {
+                if (current===state) finishQueue(job);
+            }
         } catch (e) {
-            status(state.cancelled ? (local() ? "本地任务已取消。" : "已取消，已发出的请求仍可能占用额度。") : keep ?
-                "导入失败。译文暂存于 " + PathUtils.join(dir,"translated.pdf") : e.message, !state.cancelled);
+            status(state.cancelled ? "已取消" : e.message,!state.cancelled);
         } finally {
             if (dir) {
-                try {
-                    if (keep) {
-                        for (const path of await IOUtils.getChildren(dir)) {
-                            if (PathUtils.filename(path) !== "translated.pdf") await IOUtils.remove(path,{recursive:true});
-                        }
-                    } else await IOUtils.remove(dir,{recursive:true});
-                } catch { Zotero.debug("PaperLingo: temporary files could not be removed"); }
+                try { await IOUtils.remove(dir,{recursive:true}); } catch {}
             }
-            if (current === state) {
-                mode(false,completed);
-                if (autoOpen) el("open").click();
-            }
+            if (test && current===state && state.busy) mode(false);
         }
     }
     el("trial").onclick = () => start(false,true);

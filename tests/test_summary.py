@@ -3,6 +3,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
+from unittest.mock import patch
+from io import BytesIO
 import asyncio
 import os
 import sys
@@ -97,3 +99,40 @@ for heading in ("References","6. REFERENCES","VI. Bibliography","参考文献：
         raise AssertionError("interruption swallowed")
 
 print("Panel and reference section checks passed")
+
+for field in ("pause","background","restore","queueList","hardware","processed","elapsed","remaining"):
+    assert panel.find(f".//*[@id='{field}']") is not None
+assert worker.offload_device(b"offloaded 33/33 layers to GPU") == "GPU"
+assert worker.offload_device(b"offloaded 0/33 layers to GPU") == "CPU"
+assert worker.offload_device(b"offloaded 12/33 layers to GPU") == "GPU + CPU"
+assert worker.offload_device(b"found 1 GPU") is None
+
+with TemporaryDirectory() as tmp:
+    try:
+        os.chdir(tmp)
+        Path("0").mkdir()
+        Path("2").mkdir()
+        client = NS(device="GPU")
+        calls = []
+        async def translate(job, mode, cli):
+            calls.append((Path.cwd().name, cli))
+            return {"pages":1}
+        events = []
+        stream = NS(buffer=BytesIO(b"2\nnull\n"))
+        with patch.object(sys, "stdin", stream), patch.object(worker,"process",translate), \
+             patch.object(worker,"emit",lambda **e:events.append(e)):
+            asyncio.run(worker.run_documents({"slot":0}, "local", client))
+        assert [slot for slot,_ in calls] == ["0","2"]
+        assert all(cli is client for _,cli in calls)
+        assert [e["fileDone"] for e in events if "fileDone" in e] == [0,2]
+        assert events[-1] == {"done":True}
+        assert Path.cwd()==Path(tmp) and worker.pause_marker is None
+        marker=Path(tmp)/"paused"
+        marker.touch()
+        with patch.object(worker,"pause_marker",marker), \
+             patch.object(worker.time,"sleep",side_effect=lambda _:marker.unlink()) as wait:
+            worker.checkpoint()
+            assert wait.call_count==1
+    finally:
+        os.chdir(cwd)
+print("Worker queue, pause, and device checks passed")
